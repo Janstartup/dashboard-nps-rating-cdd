@@ -157,7 +157,7 @@
           <span>⬇️ Exportar NPS CDD</span>
         </button>
         <button id="downloadBtn" class="hidden bg-slate-600 hover:bg-slate-700 text-white font-medium px-4 py-2 rounded-lg transition inline-flex items-center gap-2" title="Relatório consolidado + PDVs detratores + motivos logística">
-          <span>📑 Exportar Detalhado</span>
+          <span>📑 Exportar NPS x Rating</span>
         </button>
       </div>
     </div>
@@ -375,7 +375,7 @@
                          "2026-11": {"day": 30, "total": 0.73224, "source": "NPS_CDD_30.11.xlsx", "cities": {"JAPORA": -1, "LAGUNA CARAPA": -0.333333, "CAARAPO": 0, "JUTI": 0, "TACURU": 0, "AMAMBAI": 0.5, "IVINHEMA": 0.5, "MARACAJU": 0.5, "BATAGUASSU": 0.571429, "NOVA ANDRADINA": 0.583333, "NAVIRAI": 0.666667, "NOVA ALVORADA DO SUL": 0.666667, "ANGELICA": 0.75, "DOURADOS": 0.805556, "PONTA PORA": 0.913043, "ANAURILANDIA": 1, "ANTONIO JOAO": 1, "ARAL MOREIRA": 1, "BATAIPORA": 1, "CORONEL SAPUCAIA": 1, "DOURADINA": 1, "ELDORADO": 1, "FATIMA DO SUL": 1, "GLORIA DE DOURADOS": 1, "IGUATEMI": 1, "ITAPORA": 1, "ITAQUIRAI": 1, "MUNDO NOVO": 1, "RIO BRILHANTE": 1, "SETE QUEDAS": 1, "TAQUARUSSU": 1, "VICENTINA": 1, "DEODAPOLIS": "sem dados", "JATEI": "sem dados"}}};
 
     const REF_STORAGE_KEY = 'npsCddRefMonths_v1';
-    const HIST_STORAGE_KEY = 'npsCddHistorico_v1';   // resultado de cada dia exportado → vira o D-1 do dia seguinte
+    const HIST_STORAGE_KEY = 'npsCddHistorico_v2';   // resultado de cada dia exportado → vira o D-1 do dia seguinte
 
     // ================== ESTADO ==================
     let globalGrouped = {};
@@ -1037,7 +1037,6 @@
                 if (name === null || name === undefined || String(name).trim() === '') continue;
                 if (String(name).toUpperCase().includes('TOTAL')) break;
                 const key = normalizeCityName(name);
-                if (isExcludedCity(key)) continue;
                 const c = cities[key] ||= [0, 0, 0];
                 c[0] += Number(r[iP]) || 0; c[1] += Number(r[iN]) || 0; c[2] += Number(r[iD]) || 0;
                 total += (Number(r[iP]) || 0) + (Number(r[iN]) || 0) + (Number(r[iD]) || 0);
@@ -1113,7 +1112,7 @@
             Object.entries(d1Agg.cities).forEach(([k, v]) => { const e = ensure(k); e.prev = [...v]; });
         } else if (hist) {
             d1Source = { type: 'history', label: brDate(d1Iso), total: hist.total };
-            Object.entries(hist.cities).forEach(([k, v]) => { if (!isExcludedCity(k)) { const e = ensure(k); e.prev = [...v]; } });
+            Object.entries(hist.cities).forEach(([k, v]) => { const e = ensure(k); e.prev = [...v]; });
         } else {
             d1Source = { type: 'dates', label: brDate(d1Iso) };
             npsResponses.forEach(r => {
@@ -1121,9 +1120,9 @@
             });
         }
         const curByCity = {};
-        Object.values(agg).forEach(a => { if (!isExcludedCity(a.key)) curByCity[a.key] = [...a.cur]; });
+        Object.values(agg).forEach(a => { curByCity[a.key] = [...a.cur]; });
         const prevByCity = {};
-        Object.values(agg).forEach(a => { if (!isExcludedCity(a.key)) prevByCity[a.key] = [...a.prev]; });
+        Object.values(agg).forEach(a => { prevByCity[a.key] = [...a.prev]; });
         // Cidades dos meses de referência também entram (com 0 respostas), como nas planilhas anteriores
         [refA, refB].forEach(ref => { if (ref) Object.keys(ref.cities).forEach(k => { if (!isExcludedCity(k)) ensure(k); }); });
 
@@ -1150,18 +1149,27 @@
             return a.cidade.localeCompare(b.cidade, 'pt-BR');
         });
 
+        // TOTAL = todas as cidades (inclusive as fora da lista), igual ao NPS geral do BI
+        const excl = { cur: [0, 0, 0], prev: [0, 0, 0], cities: [] };
+        Object.values(agg).filter(a => isExcludedCity(a.key)).forEach(a => {
+            for (let i = 0; i < 3; i++) { excl.cur[i] += a.cur[i]; excl.prev[i] += a.prev[i]; }
+            if (a.cur.some(Boolean) || a.prev.some(Boolean)) excl.cities.push(a.key);
+        });
         const tot = (f) => rows.reduce((s, r) => s + r[f], 0);
-        const C = tot('C'), D = tot('D'), G = tot('G'), H = tot('H'), I = tot('I');
-        let pP = 0, pD = 0;
-        Object.values(agg).filter(a => !isExcludedCity(a.key)).forEach(a => { pP += a.prev[0]; pD += a.prev[2]; });
+        const G = tot('G') + excl.cur[0], H = tot('H') + excl.cur[1], I = tot('I') + excl.cur[2];
+        const C = G + H + I;
+        const pP = Object.values(agg).reduce((s, a) => s + a.prev[0], 0);
+        const pD = Object.values(agg).reduce((s, a) => s + a.prev[2], 0);
+        const D = Object.values(agg).reduce((s, a) => s + a.prev[0] + a.prev[1] + a.prev[2], 0);
+        const rowsC = tot('C');
         const totals = {
-            C, D, G, H, I,
+            C, D, G, H, I, rowsC,
             J: refA && typeof refA.total === 'number' ? refA.total : 'sem dados',
             K: refB && typeof refB.total === 'number' ? refB.total : 'sem dados',
             L: D > 0 ? (pP - pD) / D : null,
             M: C > 0 ? (G - I) / C : null
         };
-        return { reportIso, d1Iso, labelA: mA.label, labelB: mB.label, refA, refB, keyA: mA.key, keyB: mB.key, rows, totals, d1Source, curByCity, prevByCity };
+        return { reportIso, d1Iso, labelA: mA.label, labelB: mB.label, refA, refB, keyA: mA.key, keyB: mB.key, rows, totals, excl, d1Source, curByCity, prevByCity };
     }
 
     function cddFileName(reportIso) {
@@ -1235,13 +1243,10 @@
         document.getElementById('cddTotPrev').innerText = t.D + (t.C - t.D ? `  (+${t.C - t.D})` : '');
         document.getElementById('cddNpsCur').innerText = pct(t.M);
         // NPS com todas as cidades (mesmo critério do BI "NPS Revenda"), só para comparação
-        const geral = [0, 0, 0];
-        const mCur = (() => { const d = parseIso(rep.reportIso); d.setDate(d.getDate() - 1); return isoLocal(d).slice(0, 7); })();
-        npsResponses.forEach(r => { if (!r.date || (r.date.slice(0, 7) === mCur && r.date < rep.reportIso)) geral[r.cat]++; });
-        const geralTot = geral[0] + geral[1] + geral[2];
-        document.getElementById('cddGeral').innerHTML = (npsResponses.length && geralTot)
-            ? `Com todas as cidades (igual ao <strong>NPS Revenda</strong> do BI): <strong>${pct((geral[0] - geral[2]) / geralTot)}</strong> · ${geralTot} respostas. O NPS CDD acima não conta Não informado, Novo Horizonte do Sul, Paranhos e Paranaíba.`
-            : '';
+        const exTot = rep.excl.cur[0] + rep.excl.cur[1] + rep.excl.cur[2];
+        document.getElementById('cddGeral').innerHTML = `A linha <strong>TOTAL</strong> conta todas as cidades (igual ao NPS geral do BI). ` +
+            (exTot ? `Inclui ${exTot} resposta(s) de cidades que não aparecem na lista: ${esc(rep.excl.cities.join(', '))}. As cidades listadas somam ${t.rowsC} respostas.`
+                   : 'Hoje não há respostas de cidades fora da lista.');
         const growth = (typeof t.M === 'number' && typeof t.L === 'number') ? t.M - t.L : null;
         document.getElementById('cddNpsPrev').innerHTML = `${pct(t.L)} → <span class="${growth > 0 ? 'text-emerald-600' : growth < 0 ? 'text-rose-600' : 'text-slate-500'}">${growth === null ? '-' : (growth > 0 ? '+' : '') + pct(growth)}</span>`;
 
@@ -1262,8 +1267,8 @@
         if (!npsResponses.length) { document.getElementById('respDates').innerText = atualAgg ? `Atual vindo de ${atualAgg.source} (relatório do dia, sem datas de resposta).` : ''; }
         else {
         const byDate = {};
-        npsResponses.forEach(r => { if (isExcludedCity(r.key)) return; const k = r.date || 'sem data'; byDate[k] = (byDate[k] || 0) + 1; });
-        document.getElementById('respDates').innerText = 'Respostas por data no arquivo NPS (já sem as cidades fora do filtro): ' +
+        npsResponses.forEach(r => { const k = r.date || 'sem data'; byDate[k] = (byDate[k] || 0) + 1; });
+        document.getElementById('respDates').innerText = 'Respostas por data no arquivo NPS (todas as cidades): ' +
             Object.keys(byDate).sort().map(k => `${k === 'sem data' ? k : brDate(k)}: ${byDate[k]}`).join(' · ');
         }
 
@@ -1279,7 +1284,7 @@
                 <td class="cr" style="color:${g > 0 ? '#00B050' : g < 0 ? '#C00000' : 'inherit'}">${g === null ? '-' : pct(g)}</td></tr>`;
         });
         const g = (typeof t.M === 'number' && typeof t.L === 'number') ? t.M - t.L : null;
-        html += `<tr class="total"><td>TOTAL:</td><td>${t.C}</td><td>${t.D}</td><td>${t.C - t.D}</td><td>${t.C ? '100,0%' : '-'}</td><td>${t.G}</td><td>${t.H}</td><td>${t.I}</td>
+        html += `<tr class="total"><td>TOTAL:</td><td>${t.C}</td><td>${t.D}</td><td>${t.C - t.D}</td><td>${t.C ? pct(t.rowsC / t.C) : '-'}</td><td>${t.G}</td><td>${t.H}</td><td>${t.I}</td>
             <td>${pct(t.J)}</td><td>${pct(t.K)}</td><td>${t.L === null ? 'sem dados' : pct(t.L)}</td><td>${t.M === null ? 'sem dados' : pct(t.M)}</td><td>${g === null ? '-' : pct(g)}</td></tr></tbody>`;
         document.getElementById('cddPreview').innerHTML = html;
     }
@@ -1379,13 +1384,16 @@
             if (fmt) c.numFmt = fmt;
         };
         totCell('B', 'TOTAL:');
-        totCell('C', { formula: `SUM(C${first}:C${last})`, result: t.C });
-        totCell('D', { formula: `SUM(D${first}:D${last})`, result: t.D });
+        // TOTAL = cidades da lista + cidades fora da lista (linha "FORA DA LISTA" da aba Base D-1) → igual ao NPS geral do BI
+        const exRow = 4 + rep.rows.length;           // linha das cidades fora da lista na aba Base D-1
+        const B = (col) => `'Base D-1'!${col}${exRow}`;
+        totCell('G', { formula: `SUM(G${first}:G${last})+${B('B')}`, result: t.G });
+        totCell('H', { formula: `SUM(H${first}:H${last})+${B('C')}`, result: t.H });
+        totCell('I', { formula: `SUM(I${first}:I${last})+${B('D')}`, result: t.I });
+        totCell('C', { formula: `G${totRow}+H${totRow}+I${totRow}`, result: t.C });
+        totCell('D', { formula: `SUM(D${first}:D${last})+${B('J')}`, result: t.D });
         totCell('E', { formula: `C${totRow}-D${totRow}`, result: t.C - t.D });
-        totCell('F', { formula: `SUM(F${first}:F${last})`, result: t.C ? 1 : 0 }, PCT);
-        totCell('G', { formula: `SUM(G${first}:G${last})`, result: t.G });
-        totCell('H', { formula: `SUM(H${first}:H${last})`, result: t.H });
-        totCell('I', { formula: `SUM(I${first}:I${last})`, result: t.I });
+        totCell('F', { formula: `SUM(F${first}:F${last})`, result: t.C ? t.rowsC / t.C : 0 }, PCT);
         totCell('J', t.J, PCT);
         totCell('K', t.K, PCT);
         totCell('L', t.L === null ? 'sem dados' : t.L, PCT);
@@ -1428,7 +1436,7 @@
             c.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true }; c.border = box;
         });
         wb2.getRow(3).height = 30;
-        [26, 12, 10, 11, 9, 9, 14, 12, 13, 10, 10].forEach((w, i) => { wb2.getColumn(i + 1).width = w; });
+        [34, 12, 10, 11, 9, 9, 14, 12, 13, 10, 10].forEach((w, i) => { wb2.getColumn(i + 1).width = w; });
         rep.rows.forEach((r, i) => {
             const n = 4 + i, cur = rep.curByCity[r.cidade] || [0, 0, 0], prev = rep.prevByCity[r.cidade] || [0, 0, 0];
             const row = wb2.getRow(n);
@@ -1442,9 +1450,22 @@
             [6, 11].forEach(c => { row.getCell(c).numFmt = PCT; });
             for (let c = 2; c <= 11; c++) row.getCell(c).alignment = { horizontal: 'center' };
         });
-        const tn = 4 + rep.rows.length, last2 = tn - 1;
+        // Cidades fora da lista: não aparecem no Plan1, mas entram no TOTAL (igual ao NPS geral do BI)
+        const ex = 4 + rep.rows.length, ec = rep.excl.cur, ep = rep.excl.prev;
+        const exRowXl = wb2.getRow(ex);
+        exRowXl.values = [`FORA DA LISTA (${rep.excl.cities.length ? rep.excl.cities.join(', ') : 'nenhuma hoje'})`, ec[0], ec[1], ec[2],
+            { formula: `B${ex}+C${ex}+D${ex}`, result: ec[0] + ec[1] + ec[2] },
+            (ec[0] + ec[1] + ec[2]) ? { formula: `(B${ex}-D${ex})/E${ex}`, result: (ec[0] - ec[2]) / (ec[0] + ec[1] + ec[2]) } : 'sem dados',
+            ep[0], ep[1], ep[2],
+            { formula: `G${ex}+H${ex}+I${ex}`, result: ep[0] + ep[1] + ep[2] },
+            (ep[0] + ep[1] + ep[2]) ? { formula: `(G${ex}-I${ex})/J${ex}`, result: (ep[0] - ep[2]) / (ep[0] + ep[1] + ep[2]) } : 'sem dados'];
+        exRowXl.getCell(1).font = { bold: true, italic: true, color: { argb: 'FF7F7F7F' } };
+        exRowXl.getCell(1).alignment = { wrapText: true };
+        [6, 11].forEach(c => { exRowXl.getCell(c).numFmt = PCT; });
+        for (let c = 2; c <= 11; c++) { exRowXl.getCell(c).alignment = { horizontal: 'center' }; exRowXl.getCell(c).font = { italic: true, color: { argb: 'FF7F7F7F' } }; }
+        const tn = ex + 1, last2 = ex;
         const tr2 = wb2.getRow(tn);
-        tr2.values = ['TOTAL:',
+        tr2.values = ['TOTAL (todas as cidades):',
             ...['B', 'C', 'D', 'E'].map(c => ({ formula: `SUM(${c}4:${c}${last2})` })),
             { formula: `IF(E${tn}=0,"sem dados",(B${tn}-D${tn})/E${tn})` },
             ...['G', 'H', 'I', 'J'].map(c => ({ formula: `SUM(${c}4:${c}${last2})` })),
@@ -1456,6 +1477,9 @@
             if (c === 6 || c === 11) cell.numFmt = PCT;
         }
         wb2.views = [{ state: 'frozen', ySplit: 3 }];
+
+        // Abas do relatório NPS x Rating (o mesmo que o HTML antigo gerava)
+        if (allData.length) addNpsRatingSheets(wb);
 
         return wb;
     }
@@ -1484,52 +1508,80 @@
         d1.addEventListener('change', () => { if (d1.value) refreshCdd(); });
     })();
 
-    // ================== EXPORTAÇÃO DETALHADA (relatório anterior) ==================
-    document.getElementById('downloadBtn').addEventListener('click', () => {
-        if (rawData.length === 0) return;
-        const wb = XLSX.utils.book_new();
-        const currentActiveData = rawData.filter(d => currentCategoryFilter === 'all' ? true : d.logisticsDetractorsNps > 0);
-        const globalTotalNps = currentActiveData.reduce((a, b) => a + b.totalNps, 0);
+    // ================== RELATÓRIO NPS x RATING (o mesmo do HTML antigo) ==================
+    // Todas as cidades (inclusive Não informado, Novo Horizonte do Sul, Paranhos e Paranaíba), mês inteiro do arquivo.
+    function addNpsRatingSheets(wb) {
+        const NAVY = 'FF1F4E79', PCT = '0.0%';
+        const head = (ws, widths) => {
+            const r = ws.getRow(1);
+            r.height = 30;
+            r.eachCell(c => {
+                c.font = { bold: true, color: { argb: 'FFFFFFFF' } };
+                c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: NAVY } };
+                c.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+            });
+            widths.forEach((w, i) => { ws.getColumn(i + 1).width = w; });
+            ws.views = [{ state: 'frozen', ySplit: 1 }];
+        };
 
-        const exportData = currentActiveData.map(row => ({
-            'UF': row.uf,
-            'Cidade': row.cidade,
-            'Total Respostas (NPS)': row.totalNps,
-            'Peso na Amostra (%)': row.totalNps > 0 ? row.totalNps / (globalTotalNps || 1) : null,
-            'Promotores': row.promotores,
-            'Neutros': row.neutros,
-            'Detratores': row.detratores,
-            'NPS da Cidade (%)': row.totalNps > 0 ? (row.promotores - row.detratores) / row.totalNps : null,
-            'Motivos Logística NPS (Qtd)': row.logisticsDetractorsNps,
-            'Total Avaliações (Rating)': row.totalRating,
-            'Nota Média (Rating)': row.totalRating > 0 ? parseFloat((row.ratingSum / row.totalRating).toFixed(2)) : null,
-            'Detratores Rating (Qtd)': row.ratingDetratores
-        }));
-        const ws = XLSX.utils.json_to_sheet(exportData);
-        const range = XLSX.utils.decode_range(ws['!ref']);
-        for (let R = range.s.r + 1; R <= range.e.r; ++R) {
-            [3, 7].forEach(C => { const ref = XLSX.utils.encode_cell({ r: R, c: C }); if (ws[ref] && typeof ws[ref].v === 'number') ws[ref].z = '0.0%'; });
-        }
-        XLSX.utils.book_append_sheet(wb, ws, 'Relatorio_Consolidado');
+        // 1) Relatorio_Consolidado — NPS x Rating por cidade
+        const data = allData.filter(d => d.totalNps > 0 || d.totalRating > 0).map(d => ({
+            ...d, npsC: d.totalNps > 0 ? (d.promotores - d.detratores) / d.totalNps : null
+        })).sort((a, b) => {
+            if ((a.npsC === null) !== (b.npsC === null)) return a.npsC === null ? 1 : -1;
+            if (a.npsC !== null && a.npsC !== b.npsC) return a.npsC - b.npsC;
+            return String(a.cidade).localeCompare(String(b.cidade), 'pt-BR');
+        });
+        const ws = wb.addWorksheet('Relatorio_Consolidado');
+        ws.addRow(['UF', 'Cidade', 'Total Respostas (NPS)', 'Peso na Amostra (%)', 'Promotores', 'Neutros', 'Detratores', 'NPS da Cidade (%)',
+                   'Motivos Logística NPS (Qtd)', 'Total Avaliações (Rating)', 'Nota Média (Rating)', 'Detratores Rating (Qtd)']);
+        const n = data.length, tr = n + 2;
+        data.forEach((d, i) => {
+            const r = i + 2;
+            ws.addRow([d.uf, d.cidade, d.totalNps,
+                d.totalNps > 0 ? { formula: `C${r}/$C$${tr}`, result: d.totalNps / (allData.filter(x => x.totalNps > 0 || x.totalRating > 0).reduce((t, x) => t + x.totalNps, 0) || 1) } : null,
+                d.promotores, d.neutros, d.detratores,
+                d.totalNps > 0 ? { formula: `(E${r}-G${r})/C${r}`, result: d.npsC } : null,
+                d.logisticsDetractorsNps, d.totalRating,
+                d.totalRating > 0 ? Number((d.ratingSum / d.totalRating).toFixed(2)) : null,
+                d.ratingDetratores]);
+        });
+        const sumR = data.reduce((s, d) => s + d.ratingSum, 0), cntR = data.reduce((s, d) => s + d.totalRating, 0);
+        const T = (f) => data.reduce((s, d) => s + d[f], 0);
+        const tN = T('totalNps'), tP = T('promotores'), tNe = T('neutros'), tD = T('detratores');
+        ws.addRow(['', 'TOTAL', { formula: `SUM(C2:C${tr - 1})`, result: tN }, { formula: `SUM(D2:D${tr - 1})`, result: tN ? 1 : 0 },
+            { formula: `SUM(E2:E${tr - 1})`, result: tP }, { formula: `SUM(F2:F${tr - 1})`, result: tNe }, { formula: `SUM(G2:G${tr - 1})`, result: tD },
+            { formula: `IF(C${tr}=0,"",(E${tr}-G${tr})/C${tr})`, result: tN ? (tP - tD) / tN : '' },
+            { formula: `SUM(I2:I${tr - 1})`, result: T('logisticsDetractorsNps') }, { formula: `SUM(J2:J${tr - 1})`, result: cntR },
+            cntR ? Number((sumR / cntR).toFixed(2)) : null, { formula: `SUM(L2:L${tr - 1})`, result: T('ratingDetratores') }]);
+        ws.getRow(tr).eachCell(c => { c.font = { bold: true, color: { argb: 'FFFFFFFF' } }; c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: NAVY } }; });
+        ws.getColumn(4).numFmt = PCT; ws.getColumn(8).numFmt = PCT; ws.getColumn(11).numFmt = '0.00';
+        head(ws, [6, 24, 12, 12, 11, 9, 11, 12, 14, 13, 12, 13]);
 
-        if (ratingDetractorsList.length > 0) {
-            XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(ratingDetractorsList.map(item => ({
-                'Código PDV': item.codPdv, 'Nome do PDV / Cliente': item.nomePdv, 'Cidade': item.cidade, 'UF': item.uf,
-                'Nota Avaliação': item.nota, 'Motivo Registrado': item.motivo,
-                'Motorista': item.motorista || 'Não informado', 'Ajudante': item.ajudante || 'Não informado',
-                'Supervisor Rota': item.supervisor || 'Não informado', 'Telefone': item.telefone || 'Não informado',
-                'Comentário do Cliente': item.comentario
-            }))), 'PDVs_Detratores_Rating');
-        }
-        if (npsLogisticsDetractorsList.length > 0) {
-            XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(npsLogisticsDetractorsList.map(item => ({
-                'Chave BEES / Cliente': item.chave, 'Cidade': item.cidade, 'UF': item.uf, 'Bairro': item.bairro,
-                'Segmentação': item.segmento, 'Nota Ambev (NPS)': item.nota !== null ? item.nota : 'Detrator',
-                'Área Reclamada': item.area, 'Comentário / Queixa Logística': item.comentario, 'Observações CXC': item.cxc
-            }))), 'Motivos_Logistica_NPS');
-        }
-        const out = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
-        saveFile(`Relatorio_Executivo_${currentCategoryFilter}.xlsx`, new Blob([out], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+        // 2) PDVs detratores de rating (com motorista/ajudante)
+        const wr = wb.addWorksheet('PDVs_Detratores_Rating');
+        wr.addRow(['Código PDV', 'Nome do PDV / Cliente', 'Cidade', 'UF', 'Nota Avaliação', 'Motivo Registrado', 'Motorista', 'Ajudante', 'Supervisor Rota', 'Telefone', 'Comentário do Cliente']);
+        ratingDetractorsList.forEach(it => wr.addRow([it.codPdv, it.nomePdv, it.cidade, it.uf, it.nota, it.motivo,
+            it.motorista || 'Não informado', it.ajudante || 'Não informado', it.supervisor || 'Não informado', it.telefone || 'Não informado', it.comentario || '']));
+        head(wr, [11, 32, 18, 5, 10, 22, 22, 22, 20, 16, 50]);
+
+        // 3) Motivos dos detratores de logística no NPS
+        const wl = wb.addWorksheet('Motivos_Logistica_NPS');
+        wl.addRow(['Chave BEES / Cliente', 'Cidade', 'UF', 'Bairro', 'Segmentação', 'Nota Ambev (NPS)', 'Área Reclamada', 'Comentário / Queixa Logística', 'Observações CXC']);
+        npsLogisticsDetractorsList.forEach(it => wl.addRow([it.chave, it.cidade, it.uf, it.bairro, it.segmento,
+            it.nota !== null && it.nota !== undefined ? it.nota : 'Detrator', it.area, it.comentario || '', it.cxc || '']));
+        head(wl, [16, 20, 5, 18, 16, 12, 30, 50, 30]);
+    }
+
+    // Botão "Exportar NPS x Rating": só o relatório do HTML antigo, em arquivo separado
+    document.getElementById('downloadBtn').addEventListener('click', async () => {
+        if (allData.length === 0) { toast('Carregue os arquivos NPS e RATING primeiro.', true); return; }
+        const wb = new ExcelJS.Workbook();
+        addNpsRatingSheets(wb);
+        const buf = await wb.xlsx.writeBuffer();
+        const rd = document.getElementById('reportDate').value || isoLocal(new Date());
+        await saveFile(`Relatorio_nps_rating_${rd.slice(8, 10)}.${rd.slice(5, 7)}.xlsx`,
+            new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
     });
 
     // ================== DADOS SALVOS (SUPABASE) ==================
