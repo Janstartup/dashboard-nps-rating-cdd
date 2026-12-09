@@ -1,13 +1,20 @@
 # dashboard-nps-rating-cdd
 
-Dashboard NPS e Rating por cidades (NPS CDD) para gestores.
+Dashboard NPS e Rating por cidades (NPS CDD).
 
-**Link do painel:** https://janstartup.github.io/dashboard-nps-rating-cdd/
+| Link | Para quem | O que faz |
+|---|---|---|
+| https://janstartup.github.io/dashboard-nps-rating-cdd/ | Gestores | Só visualiza os últimos dados salvos. Sem senha. Dá para filtrar cidades e exportar o NPS CDD em Excel. |
+| https://janstartup.github.io/dashboard-nps-rating-cdd/admin.html | Administradores | Pede login. Carrega os arquivos NPS e RATING e salva para todos. |
 
-## Como funciona
+## Atualizar o painel
 
-- Quem abre o link vê o painel já preenchido com a última base salva. Não precisa de senha nem de arquivo.
-- Para atualizar: clique em **🔐 Entrar**, carregue os arquivos **NPS** e **RATING** do dia em **📁 Carregar Arquivos** e clique em **☁️ Salvar para todos**.
-- Qualquer pessoa pode carregar os próprios arquivos para ver outra base. Isso não muda os dados salvos.
+1. Abra o link de administrador e entre com seu e-mail e senha.
+2. Clique em **📁 Carregar Arquivos** e escolha o NPS e o RATING do dia.
+3. Clique em **☁️ Salvar para todos**. O link dos gestores passa a mostrar essa base.
 
-Os dados ficam no Supabase (projeto `nps-cdd`): os arquivos na pasta `bases` e o registro de cada carga na tabela `cargas`. Só um usuário logado consegue gravar.
+## Onde ficam os dados
+
+Supabase, projeto `nps-cdd`: arquivos na pasta `bases` e o registro de cada carga na tabela `cargas`.
+Qualquer pessoa pode ler. Só `estudajanison@gmail.com` e `jansambev@gmail.com` podem gravar (regra no banco).
+Logins são criados no painel do Supabase (Authentication → Users); o cadastro pelo site está desligado.

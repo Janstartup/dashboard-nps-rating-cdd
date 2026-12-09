@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="pt-BR">
+<html lang="pt-BR" data-view-only>
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -53,6 +53,8 @@
     .cdd-table td.n { background: #FFFF00; font-weight: 700; border: 1px solid #94a3b8; }
     .cdd-table td.d { background: #FF0000; font-weight: 700; border: 1px solid #94a3b8; }
     .cdd-table td.cr { background: #F2F2F2; font-weight: 700; border: 1px solid #94a3b8; }
+    /* Link dos gestores: só visualização */
+    html[data-view-only] .admin-only { display: none !important; }
     .cdd-table tr.total td { background: #1F4E79; color: #fff; font-weight: 700; border: 1px solid #94a3b8; }
   </style>
 </head>
@@ -107,9 +109,9 @@
   <!-- POP-UP 3: Entrar (só quem atualiza os dados) -->
   <div id="modalLogin" class="p-4">
       <form id="loginForm" class="bg-white rounded-2xl shadow-2xl max-w-sm w-full overflow-hidden">
-          <div class="bg-slate-800 text-white p-5 flex justify-between items-center">
-              <h3 class="text-lg font-bold">🔐 Entrar para salvar os dados</h3>
-              <button type="button" onclick="closeModal('modalLogin')" class="text-slate-300 hover:text-white text-2xl font-bold p-1 leading-none">&times;</button>
+          <div class="bg-[#1F4E79] text-white p-5">
+              <h3 class="text-lg font-bold">🔐 Dashboard NPS & Rating CDD</h3>
+              <p class="text-xs text-blue-100 mt-0.5">Página de atualização. Entre com o seu login de administrador.</p>
           </div>
           <div class="p-5 space-y-3">
               <label class="block text-xs font-semibold text-slate-600">E-mail
@@ -120,12 +122,11 @@
               </label>
               <p id="loginError" class="hidden text-xs text-rose-700 font-medium"></p>
               <button type="submit" id="loginSubmit" class="w-full bg-blue-600 hover:bg-blue-700 text-white font-semibold rounded-lg py-2 text-sm">Entrar</button>
-              <p class="text-[11px] text-slate-500">Só é preciso entrar para <strong>salvar</strong>. Para ver o painel, ninguém precisa de senha.</p>
           </div>
       </form>
   </div>
 
-  <div class="max-w-7xl mx-auto space-y-6">
+  <div id="app" class="hidden max-w-7xl mx-auto space-y-6">
 
     <!-- Dados salvos (Supabase) -->
     <div id="cloudBar" class="flex flex-col md:flex-row md:items-center justify-between gap-3 bg-white border border-slate-200 rounded-2xl px-5 py-3 shadow-sm text-sm">
@@ -135,10 +136,9 @@
         <button id="btnBackToCloud" class="hidden text-blue-700 font-semibold underline ml-1">voltar aos dados salvos</button>
       </div>
       <div class="flex flex-wrap items-center gap-2">
-        <span id="userLabel" class="hidden text-xs text-slate-500"></span>
-        <button id="btnSaveCloud" class="hidden bg-violet-600 hover:bg-violet-700 disabled:bg-slate-300 disabled:cursor-not-allowed text-white font-semibold px-4 py-2 rounded-lg transition text-sm">☁️ Salvar para todos</button>
-        <button id="btnLogin" class="text-slate-500 hover:text-slate-800 text-xs font-semibold underline">🔐 Entrar</button>
-        <button id="btnLogout" class="hidden text-slate-500 hover:text-slate-800 text-xs font-semibold underline">Sair</button>
+        <span id="userLabel" class="admin-only hidden text-xs text-slate-500"></span>
+        <button id="btnSaveCloud" class="admin-only hidden bg-violet-600 hover:bg-violet-700 disabled:bg-slate-300 disabled:cursor-not-allowed text-white font-semibold px-4 py-2 rounded-lg transition text-sm">☁️ Salvar para todos</button>
+        <button id="btnLogout" class="admin-only hidden text-slate-500 hover:text-slate-800 text-xs font-semibold underline">Sair</button>
       </div>
     </div>
 
@@ -146,10 +146,10 @@
     <div class="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 bg-white p-6 rounded-2xl shadow-sm border border-slate-200">
       <div>
         <h1 class="text-2xl font-bold text-slate-900">Dashboard Executivo: NPS & Rating</h1>
-        <p class="text-slate-500 text-sm">O painel abre com os últimos dados salvos. Se quiser, carregue seus arquivos <strong>NPS</strong> e <strong>RATING</strong> para ver outra base e exporte o <strong>NPS CDD</strong> em Excel.</p>
+        <p id="subtitle" class="text-slate-500 text-sm">O painel abre com os últimos dados salvos. Se quiser, carregue seus arquivos <strong>NPS</strong> e <strong>RATING</strong> para ver outra base e exporte o <strong>NPS CDD</strong> em Excel.</p>
       </div>
       <div class="flex flex-wrap gap-2">
-        <label class="cursor-pointer bg-blue-600 hover:bg-blue-700 text-white font-medium px-4 py-2 rounded-lg transition inline-flex items-center gap-2">
+        <label class="admin-only cursor-pointer bg-blue-600 hover:bg-blue-700 text-white font-medium px-4 py-2 rounded-lg transition inline-flex items-center gap-2">
           <span>📁 Carregar Arquivos</span>
           <input type="file" id="fileInput" accept=".xlsx, .xls, .csv" multiple class="hidden">
         </label>
@@ -203,7 +203,7 @@
                 <p class="font-semibold text-amber-900">Meses de referência (colunas <span id="refLabels">-</span>)</p>
                 <p id="refStatus" class="text-amber-800 mt-0.5"></p>
             </div>
-            <label class="cursor-pointer bg-amber-600 hover:bg-amber-700 text-white font-semibold px-3 py-1.5 rounded-lg transition whitespace-nowrap">
+            <label class="admin-only cursor-pointer bg-amber-600 hover:bg-amber-700 text-white font-semibold px-3 py-1.5 rounded-lg transition whitespace-nowrap">
                 📥 Carregar NPS CDD de fechamento de mês
                 <input type="file" id="refInput" accept=".xlsx, .xls" multiple class="hidden">
             </label>
@@ -213,11 +213,11 @@
                 <p class="font-semibold text-sky-900">D-1 a partir do arquivo de ontem (opcional)</p>
                 <p id="d1FileStatus" class="text-sky-800 mt-0.5">Sem arquivo: o D-1 é calculado pela data das respostas do NPS.</p>
             </div>
-            <label class="cursor-pointer bg-sky-600 hover:bg-sky-700 text-white font-semibold px-3 py-1.5 rounded-lg transition whitespace-nowrap">
+            <label class="admin-only cursor-pointer bg-sky-600 hover:bg-sky-700 text-white font-semibold px-3 py-1.5 rounded-lg transition whitespace-nowrap">
                 📥 Carregar relatório / NPS CDD de ontem
                 <input type="file" id="d1Input" accept=".xlsx, .xls" class="hidden">
             </label>
-            <button id="d1Clear" class="hidden text-sky-800 underline font-semibold">remover</button>
+            <button id="d1Clear" class="admin-only hidden text-sky-800 underline font-semibold">remover</button>
         </div>
         <p id="cddGeral" class="text-xs text-slate-600"></p>
         <p id="respDates" class="text-[11px] text-slate-500"></p>
@@ -578,7 +578,6 @@
     window.onclick = function(event) {
       if (event.target === document.getElementById('modalRatingDetractors')) closeModal('modalRatingDetractors');
       if (event.target === document.getElementById('modalNpsLogistics')) closeModal('modalNpsLogistics');
-      if (event.target === document.getElementById('modalLogin')) closeModal('modalLogin');
     };
 
     // ================== DASHBOARD ==================
@@ -1253,7 +1252,7 @@
             return `<span class="inline-flex items-center gap-1 mr-4 mt-1">${label}: ${cities ? esc(ref.source) : '<strong class="text-rose-700">cidades sem referência (carregue o NPS CDD do último dia do mês)</strong>'}
                 — total (linha TOTAL):
                 <input type="text" value="${totalTxt}" placeholder="ex.: 78,5" class="w-16 border border-amber-300 rounded px-1 py-0.5 text-right"
-                       onchange="setMonthTotal('${key}','${label}', this.value)">%${ref && ref.totalEditado ? ' <em>(digitado)</em>' : ''}</span>`;
+                       ${VIEW_ONLY ? 'disabled' : ''} onchange="setMonthTotal('${key}','${label}', this.value)">%${ref && ref.totalEditado ? ' <em>(digitado)</em>' : ''}</span>`;
         };
         const extra = document.getElementById('refStatus').dataset.extra;
         document.getElementById('refStatus').innerHTML = refLine(rep.labelA, rep.keyA, rep.refA) + refLine(rep.labelB, rep.keyB, rep.refB) +
@@ -1534,17 +1533,19 @@
     });
 
     // ================== DADOS SALVOS (SUPABASE) ==================
-    // A chave abaixo é a chave pública do projeto: só permite ler.
-    // Gravar exige entrar com e-mail e senha (regras de segurança no banco).
+    // A chave abaixo é a chave pública do projeto: sozinha ela não lê nem grava nada.
+    // Ver e salvar os dados exige entrar com e-mail e senha (regras de segurança no banco).
     const SUPABASE_URL = 'https://yedtswwdfbczsmcztawh.supabase.co';
     const SUPABASE_KEY = 'sb_publishable_JKybuYGIazTej4LcKu5xeg_z1PTffKk';
     const BUCKET = 'bases';
+    // Link dos gestores (index.html): só mostra os dados salvos, sem login, sem carregar nem salvar
+    const VIEW_ONLY = document.documentElement.hasAttribute('data-view-only');
     let sb = null;
     let cloudSession = null;
     let cloudLoaded = null;       // última carga mostrada { id, criado_em, data_ref, arquivos }
     let showingLocal = false;
 
-    try { sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY); } catch (e) { sb = null; }
+    try { sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY, VIEW_ONLY ? { auth: { persistSession: false, autoRefreshToken: false } } : undefined); } catch (e) { sb = null; }
 
     function cloudStatus(html, color) {
         document.getElementById('cloudStatus').innerHTML = html;
@@ -1568,7 +1569,6 @@
 
     function updateAuthUi() {
         const logged = !!cloudSession;
-        document.getElementById('btnLogin').classList.toggle('hidden', logged);
         document.getElementById('btnLogout').classList.toggle('hidden', !logged);
         document.getElementById('userLabel').classList.toggle('hidden', !logged);
         document.getElementById('userLabel').textContent = logged ? cloudSession.user.email : '';
@@ -1585,7 +1585,7 @@
             cloudStatus('Buscando os dados salvos...');
             const { data, error } = await sb.from('cargas').select('id, criado_em, data_ref, arquivos, extras').order('id', { ascending: false }).limit(1);
             if (error) throw error;
-            if (!data || !data.length) { cloudStatus('Ainda não há dados salvos. Quem atualiza o painel precisa entrar e clicar em <strong>Salvar para todos</strong>.', 'warn'); return; }
+            if (!data || !data.length) { cloudStatus(VIEW_ONLY ? 'Ainda não há dados salvos. O painel aparece aqui assim que for atualizado.' : 'Ainda não há dados salvos. Carregue os arquivos <strong>NPS</strong> e <strong>RATING</strong> e clique em <strong>Salvar para todos</strong>.', 'warn'); return; }
             const carga = data[0];
 
             // meses de referência e histórico D-1 salvos junto (o que estiver neste navegador continua valendo por cima)
@@ -1597,10 +1597,9 @@
 
             const files = [];
             for (const a of carga.arquivos) {
-                const url = `${SUPABASE_URL}/storage/v1/object/public/${BUCKET}/${a.path.split('/').map(encodeURIComponent).join('/')}`;
-                const resp = await fetch(url, { cache: 'no-store' });
-                if (!resp.ok) throw new Error(`não consegui baixar ${a.nome} (${resp.status})`);
-                files.push(new File([await resp.blob()], a.nome));
+                const { data: blob, error: dlErr } = await sb.storage.from(BUCKET).download(a.path);
+                if (dlErr || !blob) throw new Error(`não consegui baixar ${a.nome}${dlErr ? ' (' + dlErr.message + ')' : ''}`);
+                files.push(new File([blob], a.nome));
             }
             if (carga.data_ref) {
                 document.getElementById('reportDate').value = carga.data_ref;
@@ -1624,7 +1623,7 @@
     const safeName = (n) => n.normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^A-Za-z0-9._-]+/g, '_');
 
     async function saveToCloud() {
-        if (!cloudSession) { openLogin(); return; }
+        if (!cloudSession) { showGate(); return; }
         if (!lastLoadedFiles.length) { toast('Carregue os arquivos NPS e RATING primeiro.', true); return; }
         const btn = document.getElementById('btnSaveCloud');
         btn.disabled = true; btn.textContent = 'Salvando...';
@@ -1654,19 +1653,30 @@
             cloudShowSaved();
             toast('Dados salvos. Quem abrir o link já vê esta base.');
         } catch (err) {
-            toast(`Não foi possível salvar: ${err.message || err}`, true);
+            const msg = String(err.message || err);
+            toast(/row-level security|violates|Unauthorized|403/i.test(msg) ? 'Este login não tem permissão para salvar. Só os e-mails administradores podem salvar.' : `Não foi possível salvar: ${msg}`, true);
             updateAuthUi();
         } finally {
             btn.textContent = '☁️ Salvar para todos';
         }
     }
 
-    function openLogin() {
+    // Tela de login: o painel só aparece depois de entrar
+    function showGate() {
+        document.getElementById('app').classList.add('hidden');
         document.getElementById('loginError').classList.add('hidden');
         document.getElementById('modalLogin').style.display = 'flex';
         document.getElementById('loginEmail').focus();
     }
-    document.getElementById('btnLogin').addEventListener('click', openLogin);
+    let cloudStarted = false;
+    function onSession(session) {
+        cloudSession = session;
+        if (!session) { showGate(); return; }
+        closeModal('modalLogin');
+        document.getElementById('app').classList.remove('hidden');
+        updateAuthUi();
+        if (!cloudStarted) { cloudStarted = true; loadFromCloud(); }
+    }
     document.getElementById('loginForm').addEventListener('submit', async (e) => {
         e.preventDefault();
         if (!sb) return;
@@ -1680,18 +1690,22 @@
         btn.disabled = false; btn.textContent = 'Entrar';
         if (error) { errEl.textContent = 'E-mail ou senha incorretos.'; errEl.classList.remove('hidden'); return; }
         document.getElementById('loginPassword').value = '';
-        closeModal('modalLogin');
-        toast('Pronto. Carregue os arquivos e clique em Salvar para todos.');
     });
-    document.getElementById('btnLogout').addEventListener('click', async () => { if (sb) await sb.auth.signOut(); });
+    // Sair: limpa a tela recarregando a página (volta para o login)
+    document.getElementById('btnLogout').addEventListener('click', async () => { if (sb) await sb.auth.signOut(); location.reload(); });
     document.getElementById('btnSaveCloud').addEventListener('click', saveToCloud);
     document.getElementById('btnBackToCloud').addEventListener('click', loadFromCloud);
 
-    if (sb) {
-        sb.auth.onAuthStateChange((_event, session) => { cloudSession = session; updateAuthUi(); });
-        sb.auth.getSession().then(({ data }) => { cloudSession = data.session; updateAuthUi(); });
+    if (VIEW_ONLY) {
+        document.getElementById('subtitle').innerHTML = 'Painel com os últimos dados salvos de <strong>NPS</strong> e <strong>RATING</strong>. Você pode filtrar as cidades e exportar o <strong>NPS CDD</strong> em Excel.';
+        document.getElementById('app').classList.remove('hidden');
+        loadFromCloud();
+    } else if (sb) {
+        sb.auth.onAuthStateChange((_event, session) => setTimeout(() => onSession(session), 0));
+    } else {
+        document.getElementById('app').classList.remove('hidden');
+        cloudStatus('Não foi possível conectar aos dados salvos. Carregue os arquivos manualmente.', 'err');
     }
-    loadFromCloud();
   </script>
 </body>
 </html>

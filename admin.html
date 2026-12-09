@@ -1,0 +1,1711 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Dashboard NPS & Rating CDD</title>
+  <meta name="claude:search" content="Painel de NPS e Rating por cidade: a pessoa carrega as planilhas NPS e RATING do dia, vê indicadores, a tabela por município com filtro de cidades e exporta a planilha NPS CDD em Excel. Visual de dashboard com cartões azuis e verdes e tabela detalhada.">
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <style>
+    .star-rating { color: #f59e0b; }
+    #loadingOverlay, #modalRatingDetractors, #modalNpsLogistics, #modalLogin {
+        display: none;
+        position: fixed;
+        top: 0; left: 0; width: 100%; height: 100%;
+        background: rgba(15, 23, 42, 0.65);
+        backdrop-filter: blur(4px);
+        z-index: 50;
+        align-items: center; justify-content: center;
+    }
+    .spinner {
+        border: 4px solid rgba(255, 255, 255, 0.3);
+        width: 40px; height: 40px;
+        border-radius: 50%;
+        border-left-color: #3b82f6;
+        animation: spin 1s linear infinite;
+    }
+    @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+    .tooltip-icon {
+        cursor: help; position: relative;
+        display: inline-flex; align-items: center; justify-content: center;
+        width: 16px; height: 16px;
+        background-color: #e2e8f0; color: #64748b;
+        border-radius: 50%; font-size: 10px; font-weight: bold;
+    }
+    .tooltip-icon:hover::after {
+        content: attr(data-tooltip);
+        position: absolute; bottom: 100%; left: 50%; transform: translateX(-50%);
+        background-color: #1e293b; color: white;
+        padding: 6px 10px; border-radius: 6px;
+        font-size: 12px; font-weight: normal; white-space: nowrap;
+        margin-bottom: 6px; z-index: 10;
+        box-shadow: 0 4px 6px rgba(0,0,0,0.1);
+    }
+    /* Pré-visualização no estilo da planilha NPS CDD */
+    .cdd-table { border-collapse: collapse; font-family: Calibri, Arial, sans-serif; font-size: 12px; }
+    .cdd-table th { background: #1F4E79; color: #fff; font-weight: 700; padding: 6px 8px; text-align: center; white-space: normal; }
+    .cdd-table td { padding: 3px 8px; text-align: center; border-bottom: 1px solid #f1f5f9; }
+    .cdd-table td.city { text-align: left; font-weight: 700; white-space: nowrap; }
+    .cdd-table td.p { background: #92D050; font-weight: 700; border: 1px solid #94a3b8; }
+    .cdd-table td.n { background: #FFFF00; font-weight: 700; border: 1px solid #94a3b8; }
+    .cdd-table td.d { background: #FF0000; font-weight: 700; border: 1px solid #94a3b8; }
+    .cdd-table td.cr { background: #F2F2F2; font-weight: 700; border: 1px solid #94a3b8; }
+    /* Link dos gestores: só visualização */
+    html[data-view-only] .admin-only { display: none !important; }
+    .cdd-table tr.total td { background: #1F4E79; color: #fff; font-weight: 700; border: 1px solid #94a3b8; }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-800 p-4 md:p-8">
+
+  <!-- Overlay Loading -->
+  <div id="loadingOverlay" class="flex-col">
+      <div class="spinner mb-4"></div>
+      <p class="text-white font-medium" id="loadingText">Processando planilhas e equipes de entrega...</p>
+  </div>
+
+  <!-- POP-UP 1: Rating Detractors -->
+  <div id="modalRatingDetractors" class="p-4">
+      <div class="bg-white rounded-2xl shadow-2xl max-w-3xl w-full overflow-hidden flex flex-col max-h-[85vh]">
+          <div class="bg-blue-900 text-white p-5 flex justify-between items-center">
+              <div>
+                  <h3 class="text-lg font-bold flex items-center gap-2">
+                      <span>⭐</span> PDVs Detratores de Rating com Motorista (<span id="modalRatingCityName">Geral</span>)
+                  </h3>
+                  <p class="text-xs text-blue-200 mt-0.5">Identificação do PDV, equipe de logística (Motorista/Ajudante) e motivo</p>
+              </div>
+              <button onclick="closeModal('modalRatingDetractors')" class="text-blue-200 hover:text-white text-2xl font-bold p-1 leading-none">&times;</button>
+          </div>
+          <div class="p-6 overflow-y-auto space-y-4 flex-1" id="modalRatingContent"></div>
+          <div class="bg-slate-50 p-4 border-t border-slate-200 flex justify-between items-center text-xs text-slate-500">
+              <span id="modalRatingFooterCount">0 PDVs encontrados</span>
+              <button onclick="closeModal('modalRatingDetractors')" class="bg-slate-800 hover:bg-slate-900 text-white font-semibold px-4 py-2 rounded-lg transition">Fechar</button>
+          </div>
+      </div>
+  </div>
+
+  <!-- POP-UP 2: NPS Logistics Detractors -->
+  <div id="modalNpsLogistics" class="p-4">
+      <div class="bg-white rounded-2xl shadow-2xl max-w-3xl w-full overflow-hidden flex flex-col max-h-[85vh]">
+          <div class="bg-emerald-900 text-white p-5 flex justify-between items-center">
+              <div>
+                  <h3 class="text-lg font-bold flex items-center gap-2">
+                      <span>🚚</span> Motivos de Detratores Logísticos no NPS (<span id="modalNpsCityName">Geral</span>)
+                  </h3>
+                  <p class="text-xs text-emerald-200 mt-0.5">Queixas de entregas, atrasos e avarias relatadas na pesquisa NPS</p>
+              </div>
+              <button onclick="closeModal('modalNpsLogistics')" class="text-emerald-200 hover:text-white text-2xl font-bold p-1 leading-none">&times;</button>
+          </div>
+          <div class="p-6 overflow-y-auto space-y-4 flex-1" id="modalNpsContent"></div>
+          <div class="bg-slate-50 p-4 border-t border-slate-200 flex justify-between items-center text-xs text-slate-500">
+              <span id="modalNpsFooterCount">0 registros encontrados</span>
+              <button onclick="closeModal('modalNpsLogistics')" class="bg-emerald-800 hover:bg-emerald-900 text-white font-semibold px-4 py-2 rounded-lg transition">Fechar</button>
+          </div>
+      </div>
+  </div>
+
+  <!-- POP-UP 3: Entrar (só quem atualiza os dados) -->
+  <div id="modalLogin" class="p-4">
+      <form id="loginForm" class="bg-white rounded-2xl shadow-2xl max-w-sm w-full overflow-hidden">
+          <div class="bg-[#1F4E79] text-white p-5">
+              <h3 class="text-lg font-bold">🔐 Dashboard NPS & Rating CDD</h3>
+              <p class="text-xs text-blue-100 mt-0.5">Página de atualização. Entre com o seu login de administrador.</p>
+          </div>
+          <div class="p-5 space-y-3">
+              <label class="block text-xs font-semibold text-slate-600">E-mail
+                  <input type="email" id="loginEmail" required autocomplete="username" class="mt-1 w-full border border-slate-300 rounded-lg px-3 py-2 text-sm">
+              </label>
+              <label class="block text-xs font-semibold text-slate-600">Senha
+                  <input type="password" id="loginPassword" required autocomplete="current-password" class="mt-1 w-full border border-slate-300 rounded-lg px-3 py-2 text-sm">
+              </label>
+              <p id="loginError" class="hidden text-xs text-rose-700 font-medium"></p>
+              <button type="submit" id="loginSubmit" class="w-full bg-blue-600 hover:bg-blue-700 text-white font-semibold rounded-lg py-2 text-sm">Entrar</button>
+          </div>
+      </form>
+  </div>
+
+  <div id="app" class="hidden max-w-7xl mx-auto space-y-6">
+
+    <!-- Dados salvos (Supabase) -->
+    <div id="cloudBar" class="flex flex-col md:flex-row md:items-center justify-between gap-3 bg-white border border-slate-200 rounded-2xl px-5 py-3 shadow-sm text-sm">
+      <div class="flex items-center gap-2">
+        <span id="cloudDot" class="inline-block w-2.5 h-2.5 rounded-full bg-slate-300"></span>
+        <span id="cloudStatus" class="text-slate-600">Buscando os dados salvos...</span>
+        <button id="btnBackToCloud" class="hidden text-blue-700 font-semibold underline ml-1">voltar aos dados salvos</button>
+      </div>
+      <div class="flex flex-wrap items-center gap-2">
+        <span id="userLabel" class="admin-only hidden text-xs text-slate-500"></span>
+        <button id="btnSaveCloud" class="admin-only hidden bg-violet-600 hover:bg-violet-700 disabled:bg-slate-300 disabled:cursor-not-allowed text-white font-semibold px-4 py-2 rounded-lg transition text-sm">☁️ Salvar para todos</button>
+        <button id="btnLogout" class="admin-only hidden text-slate-500 hover:text-slate-800 text-xs font-semibold underline">Sair</button>
+      </div>
+    </div>
+
+    <!-- Cabeçalho -->
+    <div class="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 bg-white p-6 rounded-2xl shadow-sm border border-slate-200">
+      <div>
+        <h1 class="text-2xl font-bold text-slate-900">Dashboard Executivo: NPS & Rating</h1>
+        <p id="subtitle" class="text-slate-500 text-sm">O painel abre com os últimos dados salvos. Se quiser, carregue seus arquivos <strong>NPS</strong> e <strong>RATING</strong> para ver outra base e exporte o <strong>NPS CDD</strong> em Excel.</p>
+      </div>
+      <div class="flex flex-wrap gap-2">
+        <label class="admin-only cursor-pointer bg-blue-600 hover:bg-blue-700 text-white font-medium px-4 py-2 rounded-lg transition inline-flex items-center gap-2">
+          <span>📁 Carregar Arquivos</span>
+          <input type="file" id="fileInput" accept=".xlsx, .xls, .csv" multiple class="hidden">
+        </label>
+        <button id="downloadCddBtn" class="hidden bg-emerald-600 hover:bg-emerald-700 text-white font-medium px-4 py-2 rounded-lg transition inline-flex items-center gap-2">
+          <span>⬇️ Exportar NPS CDD</span>
+        </button>
+        <button id="downloadBtn" class="hidden bg-slate-600 hover:bg-slate-700 text-white font-medium px-4 py-2 rounded-lg transition inline-flex items-center gap-2" title="Relatório consolidado + PDVs detratores + motivos logística">
+          <span>📑 Exportar Detalhado</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- Indicador de Arquivos Carregados -->
+    <div id="fileListContainer" class="hidden bg-blue-50 border border-blue-200 p-4 rounded-xl">
+        <p class="text-sm font-semibold text-blue-800 mb-2">Planilhas processadas:</p>
+        <ul id="fileList" class="text-sm text-blue-700 list-disc list-inside"></ul>
+        <p class="text-xs text-blue-600 mt-2">Cidades fora do filtro: Não informado, Novo Horizonte do Sul, Paranhos e Paranaíba.</p>
+    </div>
+
+    <!-- PAINEL NPS CDD -->
+    <div id="cddPanel" class="hidden bg-white p-6 rounded-2xl shadow-sm border-2 border-[#1F4E79]/30 space-y-4">
+        <div class="flex flex-col lg:flex-row justify-between items-start gap-4">
+            <div>
+                <h2 class="text-lg font-bold text-[#1F4E79] flex items-center gap-2"><span>📄</span> Relatório NPS CDD (NPS por Cidades)</h2>
+                <p class="text-xs text-slate-500 mt-1 max-w-2xl">
+                    O NPS baixado no dia vem com as respostas <strong>até o dia anterior</strong>. Por isso:
+                    <strong>Total Respostas / NPS Atual</strong> = respostas com data <em>antes</em> da data do relatório;
+                    <strong>Total Respostas D-1 / NPS D-1</strong> = respostas com data <em>antes</em> da data do relatório anterior (o mesmo que o relatório de ontem mostrou).
+                </p>
+            </div>
+            <div class="flex flex-wrap items-end gap-3">
+                <label class="text-xs font-semibold text-slate-600">Data do relatório
+                    <input type="date" id="reportDate" class="block mt-1 border border-slate-300 rounded-lg px-3 py-1.5 text-sm">
+                </label>
+                <label class="text-xs font-semibold text-slate-600">Relatório anterior (D-1)
+                    <input type="date" id="d1Date" class="block mt-1 border border-slate-300 rounded-lg px-3 py-1.5 text-sm">
+                </label>
+                <button id="downloadCddBtn2" class="bg-emerald-600 hover:bg-emerald-700 text-white font-semibold px-4 py-2 rounded-lg transition text-sm">⬇️ Exportar <span id="cddFileNameLabel">NPS CDD</span></button>
+            </div>
+        </div>
+
+        <div class="grid grid-cols-2 md:grid-cols-4 gap-3 text-sm">
+            <div class="bg-slate-50 rounded-xl p-3 border border-slate-200"><p class="text-[11px] uppercase font-semibold text-slate-500">Respostas (Atual)</p><p id="cddTotCur" class="text-xl font-bold">0</p></div>
+            <div class="bg-slate-50 rounded-xl p-3 border border-slate-200"><p class="text-[11px] uppercase font-semibold text-slate-500">Respostas (D-1)</p><p id="cddTotPrev" class="text-xl font-bold">0</p></div>
+            <div class="bg-slate-50 rounded-xl p-3 border border-slate-200"><p class="text-[11px] uppercase font-semibold text-slate-500">NPS Atual</p><p id="cddNpsCur" class="text-xl font-bold">-</p></div>
+            <div class="bg-slate-50 rounded-xl p-3 border border-slate-200"><p class="text-[11px] uppercase font-semibold text-slate-500">NPS D-1 → Crescimento</p><p id="cddNpsPrev" class="text-xl font-bold">-</p></div>
+        </div>
+
+        <div class="flex flex-col md:flex-row md:items-center gap-3 text-xs bg-amber-50 border border-amber-200 rounded-xl p-3">
+            <div class="flex-1">
+                <p class="font-semibold text-amber-900">Meses de referência (colunas <span id="refLabels">-</span>)</p>
+                <p id="refStatus" class="text-amber-800 mt-0.5"></p>
+            </div>
+            <label class="admin-only cursor-pointer bg-amber-600 hover:bg-amber-700 text-white font-semibold px-3 py-1.5 rounded-lg transition whitespace-nowrap">
+                📥 Carregar NPS CDD de fechamento de mês
+                <input type="file" id="refInput" accept=".xlsx, .xls" multiple class="hidden">
+            </label>
+        </div>
+        <div class="flex flex-col md:flex-row md:items-center gap-3 text-xs bg-sky-50 border border-sky-200 rounded-xl p-3">
+            <div class="flex-1">
+                <p class="font-semibold text-sky-900">D-1 a partir do arquivo de ontem (opcional)</p>
+                <p id="d1FileStatus" class="text-sky-800 mt-0.5">Sem arquivo: o D-1 é calculado pela data das respostas do NPS.</p>
+            </div>
+            <label class="admin-only cursor-pointer bg-sky-600 hover:bg-sky-700 text-white font-semibold px-3 py-1.5 rounded-lg transition whitespace-nowrap">
+                📥 Carregar relatório / NPS CDD de ontem
+                <input type="file" id="d1Input" accept=".xlsx, .xls" class="hidden">
+            </label>
+            <button id="d1Clear" class="admin-only hidden text-sky-800 underline font-semibold">remover</button>
+        </div>
+        <p id="cddGeral" class="text-xs text-slate-600"></p>
+        <p id="respDates" class="text-[11px] text-slate-500"></p>
+
+        <div class="overflow-x-auto border border-slate-200 rounded-xl">
+            <table class="cdd-table w-full" id="cddPreview"></table>
+        </div>
+    </div>
+
+    <!-- Container do Dashboard -->
+    <div id="dashboardContainer" class="hidden space-y-6">
+
+        <!-- BLOCO RATING -->
+        <div class="bg-blue-50 p-6 rounded-2xl shadow-sm border border-blue-200">
+            <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 mb-4">
+                <h2 class="text-lg font-bold text-blue-900 flex items-center gap-2"><span>⭐</span> Indicadores de Rating (Avaliação de Entregas)</h2>
+                <button onclick="openRatingDetractorsModal('ALL')" class="bg-blue-700 hover:bg-blue-800 text-white text-xs font-bold px-3 py-2 rounded-lg shadow-sm transition inline-flex items-center gap-1.5">
+                    <span>🔍 Ver Detratores & Motoristas de Rating</span>
+                    <span id="kpiRatingDetractorsBadge" class="bg-white text-blue-900 px-1.5 py-0.5 rounded-full text-[10px]">0</span>
+                </button>
+            </div>
+            <div class="grid grid-cols-2 md:grid-cols-4 gap-4">
+                <div class="bg-white p-4 rounded-xl shadow-sm border border-blue-100">
+                    <p class="text-xs text-slate-500 font-semibold uppercase">Rating Geral (Média)</p>
+                    <div class="flex items-center gap-2 mt-1">
+                        <p id="kpiRating" class="text-3xl font-extrabold text-blue-600">0.00</p>
+                        <span class="star-rating text-2xl">★</span>
+                    </div>
+                </div>
+                <div class="bg-white p-4 rounded-xl shadow-sm border border-blue-100">
+                    <p class="text-xs text-slate-500 font-semibold uppercase">Total de Avaliações</p>
+                    <p id="kpiTotalRating" class="text-2xl font-bold text-slate-800 mt-1">0</p>
+                </div>
+                <div class="bg-white p-4 rounded-xl shadow-sm border border-blue-100">
+                    <p class="text-xs text-slate-500 font-semibold uppercase">Avaliações Positivas (4-5★)</p>
+                    <p id="kpiRatingPromotores" class="text-2xl font-bold text-emerald-600 mt-1">0</p>
+                </div>
+                <div class="bg-white p-4 rounded-xl shadow-sm border border-blue-100 cursor-pointer hover:bg-rose-50 transition" onclick="openRatingDetractorsModal('ALL')">
+                    <p class="text-xs text-rose-600 font-semibold uppercase flex items-center justify-between">
+                        Detratores Rating (1-3★)
+                        <span class="text-[10px] underline text-rose-600">Ver Motoristas</span>
+                    </p>
+                    <p id="kpiRatingDetratores" class="text-2xl font-bold text-rose-600 mt-1">0</p>
+                </div>
+            </div>
+        </div>
+
+        <!-- BLOCO NPS -->
+        <div class="bg-emerald-50 p-6 rounded-2xl shadow-sm border border-emerald-200">
+            <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 mb-4">
+                <h2 class="text-lg font-bold text-emerald-900 flex items-center gap-2"><span>🎯</span> Indicadores de NPS (Pesquisa de Satisfação)</h2>
+                <button onclick="openNpsLogisticsModal('ALL')" class="bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold px-3 py-2 rounded-lg shadow-sm transition inline-flex items-center gap-1.5">
+                    <span>🚚 Ver Motivos dos Detratores de Logística (NPS)</span>
+                    <span id="kpiNpsLogisticsBadge" class="bg-white text-rose-800 px-1.5 py-0.5 rounded-full text-[10px]">0</span>
+                </button>
+            </div>
+            <div class="grid grid-cols-2 md:grid-cols-5 gap-4">
+                <div class="bg-white p-4 rounded-xl shadow-sm border border-emerald-100">
+                    <p class="text-xs text-slate-500 font-semibold uppercase flex items-center gap-1.5">
+                        NPS Geral
+                        <span class="tooltip-icon" data-tooltip="Cálculo = (Promotores - Detratores) / Total de Respostas">?</span>
+                    </p>
+                    <p id="kpiNps" class="text-3xl font-extrabold text-emerald-600 mt-1">0%</p>
+                </div>
+                <div class="bg-white p-4 rounded-xl shadow-sm border border-emerald-100">
+                    <p class="text-xs text-slate-500 font-semibold uppercase">Respostas Totais</p>
+                    <p id="kpiTotalNps" class="text-2xl font-bold text-slate-800 mt-1">0</p>
+                </div>
+                <div class="bg-white p-4 rounded-xl shadow-sm border border-emerald-100">
+                    <p class="text-xs text-emerald-600 font-semibold uppercase">Promotores</p>
+                    <p id="kpiPromotores" class="text-2xl font-bold text-emerald-600 mt-1">0</p>
+                </div>
+                <div class="bg-white p-4 rounded-xl shadow-sm border border-emerald-100">
+                    <p class="text-xs text-amber-500 font-semibold uppercase">Neutros</p>
+                    <p id="kpiNeutros" class="text-2xl font-bold text-amber-500 mt-1">0</p>
+                </div>
+                <div class="bg-white p-4 rounded-xl shadow-sm border border-emerald-100">
+                    <p class="text-xs text-rose-600 font-semibold uppercase">Detratores Totais</p>
+                    <p id="kpiDetratores" class="text-2xl font-bold text-rose-600 mt-1">0</p>
+                </div>
+            </div>
+        </div>
+
+        <!-- Tabela -->
+        <div class="bg-white p-6 rounded-2xl shadow-sm border border-slate-200 space-y-4">
+          <div class="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 border-b border-slate-100 pb-4">
+            <div>
+              <h2 class="text-lg font-bold text-slate-900">Visão Detalhada por Município</h2>
+              <p class="text-xs text-slate-500">Motivos de logística do NPS e PDVs com equipes do Rating.</p>
+            </div>
+            <div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 w-full md:w-auto">
+              <div class="inline-flex p-1 bg-slate-100 rounded-xl border border-slate-200 text-xs font-medium">
+                <button id="btnFilterAll" onclick="setCategoryFilter('all')" class="px-3 py-1.5 rounded-lg bg-white text-slate-900 font-semibold shadow-sm transition">🌐 Todas as Cidades</button>
+                <button id="btnFilterLogistics" onclick="setCategoryFilter('logistics')" class="px-3 py-1.5 rounded-lg text-slate-600 hover:text-slate-900 transition flex items-center gap-1.5">
+                  <span>🚚 Cidades c/ Queixa Logística (NPS)</span>
+                  <span id="logisticsBadge" class="bg-rose-500 text-white font-bold px-1.5 py-0.5 rounded-full text-[10px]">0</span>
+                </button>
+              </div>
+              <div class="relative" id="cityFilterWrap">
+                <button id="cityFilterBtn" type="button" class="w-full sm:w-auto border border-slate-300 rounded-lg px-3 py-1.5 text-sm bg-white hover:bg-slate-50 inline-flex items-center justify-between gap-2">
+                  <span>🏙️ <span id="cityFilterLabel">Todas as cidades</span></span><span class="text-slate-400">▾</span>
+                </button>
+                <div id="cityFilterPanel" class="hidden absolute right-0 mt-2 w-72 bg-white border border-slate-200 rounded-xl shadow-xl z-40 p-3">
+                  <input id="cityFilterSearch" type="text" placeholder="Procurar cidade na lista..." class="w-full border border-slate-300 rounded-lg px-3 py-1.5 text-sm mb-2 focus:outline-none focus:ring-2 focus:ring-blue-500">
+                  <div class="flex justify-between text-xs mb-2">
+                    <button type="button" id="cityFilterAll" class="text-blue-700 font-semibold hover:underline">Marcar as da lista</button>
+                    <button type="button" id="cityFilterClear" class="text-rose-700 font-semibold hover:underline">Limpar (todas)</button>
+                  </div>
+                  <div id="cityFilterList" class="max-h-64 overflow-y-auto space-y-0.5 text-sm"></div>
+                  <button type="button" id="cityFilterClose" class="mt-3 w-full bg-slate-800 hover:bg-slate-900 text-white rounded-lg py-1.5 text-sm font-semibold">Fechar</button>
+                </div>
+              </div>
+              <input type="text" id="searchInput" placeholder="Buscar cidade..." class="border border-slate-300 rounded-lg px-4 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500">
+            </div>
+          </div>
+          <div class="overflow-x-auto">
+            <table class="w-full text-left border-collapse" id="npsTable">
+              <thead>
+                <tr class="border-b-2 border-slate-300 bg-slate-50 text-slate-700 text-xs font-bold uppercase">
+                  <th class="py-3 px-4">UF</th>
+                  <th class="py-3 px-4">Cidade</th>
+                  <th class="py-3 px-4 text-center border-l border-slate-200 bg-emerald-50/70 text-emerald-900">Qtd NPS</th>
+                  <th class="py-3 px-4 text-center bg-slate-100 text-slate-600">
+                    <div class="flex items-center justify-center gap-1">Peso Amostra <span class="tooltip-icon" data-tooltip="Proporção no Total de Respostas (%)">?</span></div>
+                  </th>
+                  <th class="py-3 px-4 text-center bg-emerald-50/70 text-emerald-700">P</th>
+                  <th class="py-3 px-4 text-center bg-emerald-50/70 text-amber-600">N</th>
+                  <th class="py-3 px-4 text-center bg-emerald-50/70 text-rose-700">D</th>
+                  <th class="py-3 px-4 text-right bg-emerald-50/70 font-bold text-emerald-900">NPS Cidade</th>
+                  <th class="py-3 px-4 text-center border-l border-slate-200 bg-rose-50/70 text-rose-900">Motivos Logística (NPS)</th>
+                  <th class="py-3 px-4 text-center border-l border-slate-200 bg-blue-50/70 text-blue-900">Qtd Rating</th>
+                  <th class="py-3 px-4 text-center bg-blue-50/70 text-blue-700 font-bold">Rating Médio</th>
+                  <th class="py-3 px-4 text-center bg-blue-50/70 text-blue-900">PDVs Detratores (Rating)</th>
+                </tr>
+              </thead>
+              <tbody id="tableBody" class="divide-y divide-slate-100 text-sm"></tbody>
+            </table>
+          </div>
+        </div>
+    </div>
+  </div>
+
+  <script>
+    // ================== CONFIGURAÇÃO ==================
+    // Cidades retiradas do filtro (comparação pelo início do nome, sem acento —
+    // o export do NPS às vezes corta o nome, ex.: "NOVO HORIZONTE DO SU")
+    const EXCLUDED_CITIES = ['NAO INFORMADO', 'NOVO HORIZONTE', 'PARANHOS', 'PARANAIBA'];
+
+    const MONTH_NAMES = ['JANEIRO','FEVEREIRO','MARÇO','ABRIL','MAIO','JUNHO','JULHO','AGOSTO','SETEMBRO','OUTUBRO','NOVEMBRO','DEZEMBRO'];
+
+    // NPS de fechamento dos meses anteriores (coluna "NPS Atual" do último NPS CDD do mês).
+    // Setembro = NPS_CDD_28.09 (último do mês) | Outubro = NPS_CDD_31.10 | Novembro = NPS_CDD_30.11
+    const REF_DEFAULT = {"2026-09": {"day": 28, "total": 0.788, "source": "NPS_CDD_28.09.xlsx", "cities": {"NOVA ALVORADA DO SUL": -0.5, "DOURADINA": 0.5, "ITAQUIRAI": 0.5, "NOVA ANDRADINA": 0.6, "LAGUNA CARAPA": 0.666667, "DOURADOS": 0.680851, "PONTA PORA": 0.7, "CAARAPO": 0.75, "MARACAJU": 0.75, "FATIMA DO SUL": 0.857143, "NAVIRAI": 0.888889, "AMAMBAI": 1, "ANGELICA": 1, "ANTONIO JOAO": 1, "ARAL MOREIRA": 1, "BATAGUASSU": 1, "BATAIPORA": 1, "CORONEL SAPUCAIA": 1, "DEODAPOLIS": 1, "ELDORADO": 1, "GLORIA DE DOURADOS": 1, "IVINHEMA": 1, "JUTI": 1, "MUNDO NOVO": 1, "PARANHOS": 1, "RIO BRILHANTE": 1, "SETE QUEDAS": 1, "VICENTINA": 1, "ANAURILANDIA": "sem dados", "IGUATEMI": "sem dados", "ITAPORA": "sem dados", "JAPORA": "sem dados", "JATEI": "sem dados", "TACURU": "sem dados", "TAQUARUSSU": "sem dados"}},
+                         "2026-10": {"day": 31, "total": 0.816, "source": "NPS_CDD_31.10.xlsx", "cities": {"JUTI": 0, "CORONEL SAPUCAIA": 0.454545, "ANGELICA": 0.5, "ELDORADO": 0.5, "IVINHEMA": 0.5, "RIO BRILHANTE": 0.571429, "MARACAJU": 0.666667, "NOVA ANDRADINA": 0.777778, "CAARAPO": 0.8, "DOURADOS": 0.826087, "PONTA PORA": 0.83871, "NAVIRAI": 0.875, "AMAMBAI": 1, "ANAURILANDIA": 1, "ANTONIO JOAO": 1, "ARAL MOREIRA": 1, "BATAGUASSU": 1, "BATAIPORA": 1, "FATIMA DO SUL": 1, "GLORIA DE DOURADOS": 1, "IGUATEMI": 1, "ITAPORA": 1, "ITAQUIRAI": 1, "MUNDO NOVO": 1, "NOVA ALVORADA DO SUL": 1, "PARANHOS": 1, "SETE QUEDAS": 1, "TACURU": 1, "TAQUARUSSU": 1, "VICENTINA": 1, "DEODAPOLIS": "sem dados", "DOURADINA": "sem dados", "JAPORA": "sem dados", "JATEI": "sem dados", "LAGUNA CARAPA": "sem dados"}},
+                         "2026-11": {"day": 30, "total": 0.73224, "source": "NPS_CDD_30.11.xlsx", "cities": {"JAPORA": -1, "LAGUNA CARAPA": -0.333333, "CAARAPO": 0, "JUTI": 0, "TACURU": 0, "AMAMBAI": 0.5, "IVINHEMA": 0.5, "MARACAJU": 0.5, "BATAGUASSU": 0.571429, "NOVA ANDRADINA": 0.583333, "NAVIRAI": 0.666667, "NOVA ALVORADA DO SUL": 0.666667, "ANGELICA": 0.75, "DOURADOS": 0.805556, "PONTA PORA": 0.913043, "ANAURILANDIA": 1, "ANTONIO JOAO": 1, "ARAL MOREIRA": 1, "BATAIPORA": 1, "CORONEL SAPUCAIA": 1, "DOURADINA": 1, "ELDORADO": 1, "FATIMA DO SUL": 1, "GLORIA DE DOURADOS": 1, "IGUATEMI": 1, "ITAPORA": 1, "ITAQUIRAI": 1, "MUNDO NOVO": 1, "RIO BRILHANTE": 1, "SETE QUEDAS": 1, "TAQUARUSSU": 1, "VICENTINA": 1, "DEODAPOLIS": "sem dados", "JATEI": "sem dados"}}};
+
+    const REF_STORAGE_KEY = 'npsCddRefMonths_v1';
+    const HIST_STORAGE_KEY = 'npsCddHistorico_v1';   // resultado de cada dia exportado → vira o D-1 do dia seguinte
+
+    // ================== ESTADO ==================
+    let globalGrouped = {};
+    let rawData = [];
+    let allData = [];            // todas as cidades, inclusive as fora do filtro (totais do topo = BI)
+    let ratingDetractorsList = [];
+    let npsLogisticsDetractorsList = [];
+    let npsResponses = [];       // respostas individuais do NPS (para Atual x D-1)
+    let atualAgg = null;         // contagem por cidade vinda de um relatório do dia (quando não há o NPS bruto)
+    let d1Agg = null;            // contagem por cidade vinda do relatório / NPS CDD de ontem
+    let currentCategoryFilter = 'all';
+    let selectedCities = new Set();   // vazio = todas as cidades
+    let refMonths = loadRefMonths();
+    let history = loadHistory();
+    let lastLoadedFiles = [];     // arquivos carregados do computador (o que vai ser salvo)
+
+    // ================== UTILITÁRIOS ==================
+    const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+    const pad2 = (n) => String(n).padStart(2, '0');
+    const isoLocal = (d) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+    const parseIso = (s) => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
+    const brDate = (s) => s ? `${s.slice(8,10)}/${s.slice(5,7)}` : '-';
+    const pct = (v) => (typeof v === 'number' && isFinite(v)) ? (v * 100).toFixed(1).replace('.', ',') + '%' : (v ?? '-');
+
+    function loadRefMonths() {
+        let stored = {};
+        try { stored = JSON.parse(localStorage.getItem(REF_STORAGE_KEY) || '{}') || {}; } catch (e) { stored = {}; }
+        return { ...REF_DEFAULT, ...stored };
+    }
+    function saveRefMonths() {
+        const extra = {};
+        for (const k in refMonths) if (refMonths[k] !== REF_DEFAULT[k]) extra[k] = refMonths[k];
+        try { localStorage.setItem(REF_STORAGE_KEY, JSON.stringify(extra)); } catch (e) { /* sem armazenamento: segue só nesta sessão */ }
+    }
+
+    function loadHistory() {
+        try { return JSON.parse(localStorage.getItem(HIST_STORAGE_KEY) || '{}') || {}; } catch (e) { return {}; }
+    }
+    function saveHistory(iso, cities, total) {
+        history[iso] = { cities, total, savedAt: new Date().toISOString() };
+        const keys = Object.keys(history).sort();
+        while (keys.length > 120) delete history[keys.shift()];
+        try { localStorage.setItem(HIST_STORAGE_KEY, JSON.stringify(history)); } catch (e) { /* navegador sem armazenamento */ }
+    }
+
+    const findCol = (row, candidates) => {
+        for (let c of candidates) {
+            for (let key in row) {
+                if (key.trim().toLowerCase() === c.toLowerCase()) return row[key];
+            }
+        }
+        return null;
+    };
+
+    function normalizeCityName(name) {
+        if (name === null || name === undefined || String(name).trim() === '') return 'NAO INFORMADO';
+        return name.toString().toUpperCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/\s+/g, ' ').trim();
+    }
+    function isExcludedCity(key) { return EXCLUDED_CITIES.some(e => key.startsWith(e)); }
+
+    function normalizeUF(ufName) {
+        if (!ufName) return '-';
+        let str = ufName.toString().toUpperCase().normalize('NFD').replace(/[̀-ͯ]/g, '').trim();
+        const mapa = { 'MATO GROSSO DO SUL': 'MS', 'MATO GROSSO': 'MT', 'SAO PAULO': 'SP', 'PARANA': 'PR', 'MINAS GERAIS': 'MG', 'RIO DE JANEIRO': 'RJ' };
+        return mapa[str] || str;
+    }
+
+    // Converte "Data da Resposta" (texto "2026-12-08 13:32:52", "08/12/2026", data ou número do Excel) em "AAAA-MM-DD"
+    function toIsoDate(v) {
+        if (v === null || v === undefined || v === '') return null;
+        if (v instanceof Date && !isNaN(v)) return isoLocal(v);
+        if (typeof v === 'number') {
+            const d = XLSX.SSF.parse_date_code(v);
+            return d ? `${d.y}-${pad2(d.m)}-${pad2(d.d)}` : null;
+        }
+        const s = String(v).trim();
+        let m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+        if (m) return `${m[1]}-${pad2(m[2])}-${pad2(m[3])}`;
+        m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{2,4})/);
+        if (m) return `${m[3].length === 2 ? '20' + m[3] : m[3]}-${pad2(m[2])}-${pad2(m[1])}`;
+        return null;
+    }
+
+    function shiftMonth(year, month, delta) {
+        const d = new Date(year, month - 1 + delta, 1);
+        return { key: `${d.getFullYear()}-${pad2(d.getMonth() + 1)}`, label: MONTH_NAMES[d.getMonth()] };
+    }
+
+    // Data do relatório anterior: dia anterior; se cair no domingo, usa o sábado
+    function defaultD1(reportIso) {
+        const d = parseIso(reportIso);
+        d.setDate(d.getDate() - 1);
+        if (d.getDay() === 0) d.setDate(d.getDate() - 1);
+        return isoLocal(d);
+    }
+
+    // ================== MODAIS ==================
+    function openRatingDetractorsModal(cityKey) {
+      const modal = document.getElementById('modalRatingDetractors');
+      const content = document.getElementById('modalRatingContent');
+      const headerTitle = document.getElementById('modalRatingCityName');
+      const footerCount = document.getElementById('modalRatingFooterCount');
+
+      let filteredList = selectedCities.size ? ratingDetractorsList.filter(d => selectedCities.has(d.cidadeKey)) : ratingDetractorsList;
+      if (cityKey !== 'ALL') {
+          filteredList = ratingDetractorsList.filter(d => d.cidadeKey === cityKey);
+          headerTitle.innerText = cityKey;
+      } else headerTitle.innerText = selectedCities.size ? 'Cidades filtradas' : 'Geral';
+
+      if (filteredList.length === 0) {
+          content.innerHTML = `<div class="text-center py-12"><span class="text-4xl">🎉</span><p class="text-slate-600 font-medium mt-2">Nenhum PDV detrator de rating encontrado para esta seleção!</p></div>`;
+          footerCount.innerText = '0 PDVs encontrados';
+      } else {
+          let html = '';
+          filteredList.forEach(item => {
+              const n = Math.max(0, Math.min(5, Math.round(item.nota)));
+              const stars = '★'.repeat(n) + '☆'.repeat(5 - n);
+              const driverHtml = item.motorista
+                  ? `<div class="bg-blue-50 border border-blue-200 p-2.5 rounded-lg flex flex-wrap gap-x-4 gap-y-1 text-xs text-blue-900 font-semibold">
+                       <span>🚚 <strong>Motorista:</strong> ${esc(item.motorista)}</span>
+                       ${item.ajudante ? `<span>👥 <strong>Ajudante:</strong> ${esc(item.ajudante)}</span>` : ''}
+                       ${item.supervisor ? `<span>👔 <strong>Supervisor Rota:</strong> ${esc(item.supervisor)}</span>` : ''}
+                       ${item.telefone ? `<span>📞 <strong>Tel:</strong> ${esc(item.telefone)}</span>` : ''}
+                     </div>`
+                  : `<div class="bg-slate-100 p-2 rounded text-xs text-slate-500 italic">Motorista não informado na planilha.</div>`;
+              html += `
+                  <div class="p-4 bg-slate-50 border border-slate-200 rounded-xl space-y-3 hover:border-slate-300 transition">
+                      <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 border-b border-slate-200 pb-2">
+                          <div>
+                              <span class="bg-blue-100 text-blue-800 text-[11px] font-bold px-2 py-0.5 rounded">Cód. PDV: ${esc(item.codPdv)}</span>
+                              <h4 class="font-bold text-slate-900 text-base mt-1">${esc(item.nomePdv)}</h4>
+                          </div>
+                          <div class="flex items-center gap-2">
+                              <span class="text-xs text-slate-500 font-medium">${esc(item.cidade)} (${esc(item.uf)})</span>
+                              <span class="bg-rose-100 text-rose-800 font-bold px-2.5 py-1 rounded-md text-sm flex items-center gap-1">${item.nota.toFixed(1)} <span class="star-rating text-xs">${stars}</span></span>
+                          </div>
+                      </div>
+                      ${driverHtml}
+                      <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs pt-1">
+                          <div><span class="text-slate-400 font-semibold block uppercase text-[10px]">Motivo Registrado no Rating:</span><span class="font-medium text-rose-700">${esc(item.motivo || 'Não informado')}</span></div>
+                          <div><span class="text-slate-400 font-semibold block uppercase text-[10px]">Comentário do Cliente:</span><span class="font-medium text-slate-700 italic">${item.comentario ? `"${esc(item.comentario)}"` : 'Sem comentário livre'}</span></div>
+                      </div>
+                  </div>`;
+          });
+          content.innerHTML = html;
+          footerCount.innerText = `${filteredList.length} PDVs detratores listados`;
+      }
+      modal.style.display = 'flex';
+    }
+
+    function openNpsLogisticsModal(cityKey) {
+      const modal = document.getElementById('modalNpsLogistics');
+      const content = document.getElementById('modalNpsContent');
+      const headerTitle = document.getElementById('modalNpsCityName');
+      const footerCount = document.getElementById('modalNpsFooterCount');
+
+      let filteredList = selectedCities.size ? npsLogisticsDetractorsList.filter(d => selectedCities.has(d.cidadeKey)) : npsLogisticsDetractorsList;
+      if (cityKey !== 'ALL') {
+          filteredList = npsLogisticsDetractorsList.filter(d => d.cidadeKey === cityKey);
+          headerTitle.innerText = cityKey;
+      } else headerTitle.innerText = selectedCities.size ? 'Cidades filtradas' : 'Geral';
+
+      if (filteredList.length === 0) {
+          content.innerHTML = `<div class="text-center py-12"><span class="text-4xl">🚚</span><p class="text-slate-600 font-medium mt-2">Nenhum detrator com queixa de logística encontrado na pesquisa NPS!</p></div>`;
+          footerCount.innerText = '0 registros encontrados';
+      } else {
+          let html = '';
+          filteredList.forEach(item => {
+              html += `
+                  <div class="p-4 bg-emerald-50/50 border border-emerald-200 rounded-xl space-y-3 hover:border-emerald-300 transition">
+                      <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 border-b border-emerald-200 pb-2">
+                          <div>
+                              <span class="bg-emerald-200 text-emerald-900 text-[11px] font-bold px-2 py-0.5 rounded">Chave BEES: ${esc(item.chave)}</span>
+                              <span class="text-xs text-slate-600 ml-2">Segmento: <strong>${esc(item.segmento)}</strong></span>
+                          </div>
+                          <div class="flex items-center gap-2">
+                              <span class="text-xs text-slate-600 font-semibold">${esc(item.cidade)} (${esc(item.uf)}) - Bairro: ${esc(item.bairro)}</span>
+                              <span class="bg-rose-600 text-white font-bold px-2 py-0.5 rounded text-xs">Nota NPS: ${item.nota !== null ? esc(item.nota) : 'Detrator'}</span>
+                          </div>
+                      </div>
+                      <div class="space-y-2 text-xs">
+                          <div>
+                              <span class="text-emerald-900 font-bold uppercase text-[10px] block">Área(s) Reclamada(s) no NPS:</span>
+                              <span class="bg-white border border-emerald-200 px-2 py-1 rounded font-medium text-slate-800 inline-block mt-0.5">${esc(item.area || 'Não especificada')}</span>
+                          </div>
+                          <div>
+                              <span class="text-rose-900 font-bold uppercase text-[10px] block">Comentário / Queixa do Cliente sobre Logística:</span>
+                              <div class="p-3 bg-white border border-rose-200 rounded-lg text-rose-900 font-medium text-xs leading-relaxed italic mt-0.5">"${esc(item.comentario || item.cxc || 'Cliente registrou insatisfação com área de entrega sem texto livre.')}"</div>
+                          </div>
+                      </div>
+                  </div>`;
+          });
+          content.innerHTML = html;
+          footerCount.innerText = `${filteredList.length} registro(s) de queixa logística no NPS`;
+      }
+      modal.style.display = 'flex';
+    }
+
+    function closeModal(modalId) { document.getElementById(modalId).style.display = 'none'; }
+    window.onclick = function(event) {
+      if (event.target === document.getElementById('modalRatingDetractors')) closeModal('modalRatingDetractors');
+      if (event.target === document.getElementById('modalNpsLogistics')) closeModal('modalNpsLogistics');
+    };
+
+    // ================== DASHBOARD ==================
+    function getZoneBadge(nps) {
+      if (nps === null || nps === undefined || isNaN(nps)) return `<span class="text-slate-400 font-medium">-</span>`;
+      const txt = `${nps > 0 ? '+' : ''}${nps.toFixed(1)}%`;
+      if (nps >= 75) return `<span class="bg-emerald-100 text-emerald-800 font-bold px-2.5 py-1 rounded-md">${txt}</span>`;
+      if (nps >= 50) return `<span class="bg-blue-100 text-blue-800 font-bold px-2.5 py-1 rounded-md">${txt}</span>`;
+      if (nps >= 0) return `<span class="bg-amber-100 text-amber-800 font-bold px-2.5 py-1 rounded-md">${txt}</span>`;
+      return `<span class="bg-rose-100 text-rose-800 font-bold px-2.5 py-1 rounded-md">${txt}</span>`;
+    }
+
+    function setCategoryFilter(filterType) {
+      currentCategoryFilter = filterType;
+      const btnAll = document.getElementById('btnFilterAll');
+      const btnLog = document.getElementById('btnFilterLogistics');
+      if (filterType === 'all') {
+        btnAll.className = 'px-3 py-1.5 rounded-lg bg-white text-slate-900 font-semibold shadow-sm transition';
+        btnLog.className = 'px-3 py-1.5 rounded-lg text-slate-600 hover:text-slate-900 transition flex items-center gap-1.5';
+      } else {
+        btnLog.className = 'px-3 py-1.5 rounded-lg bg-rose-600 text-white font-semibold shadow-sm transition flex items-center gap-1.5';
+        btnAll.className = 'px-3 py-1.5 rounded-lg text-slate-600 hover:text-slate-900 transition';
+      }
+      applyFilters();
+    }
+
+    // ---------- Filtro de cidades (lista com caixas de marcar) ----------
+    function cityFilterLabel() {
+        const n = selectedCities.size;
+        document.getElementById('cityFilterLabel').textContent = n === 0 ? 'Todas as cidades' : n === 1 ? [...selectedCities][0] : `${n} cidades`;
+        document.getElementById('cityFilterBtn').classList.toggle('ring-2', n > 0);
+        document.getElementById('cityFilterBtn').classList.toggle('ring-blue-500', n > 0);
+    }
+    function buildCityFilter() {
+        const q = document.getElementById('cityFilterSearch').value.trim().toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+        const cities = [...new Set(rawData.map(d => d.cidadeKey))].sort((a, b) => a.localeCompare(b, 'pt-BR')).filter(c => c.includes(q));
+        document.getElementById('cityFilterList').innerHTML = cities.length
+            ? cities.map(c => `<label class="flex items-center gap-2 px-2 py-1 rounded hover:bg-slate-50 cursor-pointer">
+                  <input type="checkbox" class="cityChk" value="${esc(c)}" ${selectedCities.has(c) ? 'checked' : ''}> <span>${esc(c)}</span></label>`).join('')
+            : '<p class="text-xs text-slate-400 px-2 py-2">Nenhuma cidade encontrada.</p>';
+        cityFilterLabel();
+    }
+    document.getElementById('cityFilterBtn').addEventListener('click', (e) => {
+        e.stopPropagation();
+        const p = document.getElementById('cityFilterPanel');
+        p.classList.toggle('hidden');
+        if (!p.classList.contains('hidden')) document.getElementById('cityFilterSearch').focus();
+    });
+    document.getElementById('cityFilterSearch').addEventListener('input', buildCityFilter);
+    document.getElementById('cityFilterList').addEventListener('change', (e) => {
+        if (!e.target.classList.contains('cityChk')) return;
+        if (e.target.checked) selectedCities.add(e.target.value); else selectedCities.delete(e.target.value);
+        cityFilterLabel(); applyFilters();
+    });
+    document.getElementById('cityFilterAll').addEventListener('click', () => {
+        document.querySelectorAll('.cityChk').forEach(c => selectedCities.add(c.value));
+        buildCityFilter(); applyFilters();
+    });
+    document.getElementById('cityFilterClear').addEventListener('click', () => {
+        selectedCities = new Set(); document.getElementById('cityFilterSearch').value = '';
+        buildCityFilter(); applyFilters();
+    });
+    document.getElementById('cityFilterClose').addEventListener('click', () => document.getElementById('cityFilterPanel').classList.add('hidden'));
+    document.addEventListener('click', (e) => {
+        const wrap = document.getElementById('cityFilterWrap');
+        if (!wrap.contains(e.target)) document.getElementById('cityFilterPanel').classList.add('hidden');
+    });
+
+    // ---------- Avisos na tela (no lugar de alert) ----------
+    function toast(msg, isError) {
+        const t = document.createElement('div');
+        t.className = `fixed bottom-4 right-4 z-50 max-w-sm px-4 py-3 rounded-xl shadow-xl text-sm font-medium text-white ${isError ? 'bg-rose-700' : 'bg-slate-800'}`;
+        t.textContent = msg;
+        document.body.appendChild(t);
+        setTimeout(() => t.remove(), 5000);
+    }
+
+    // ---------- Salvar arquivo: página publicada no Claude (downloads) ou arquivo aberto no computador ----------
+    async function saveFile(filename, blob) {
+        let dl = null;
+        try { if (window.claude && typeof window.claude.use === 'function') dl = await window.claude.use('downloads'); } catch (e) { dl = null; }
+        if (dl) {
+            try { await dl.save({ filename, data: blob }); toast(`Arquivo ${filename} pronto.`); }
+            catch (err) {
+                const code = err && err.code;
+                if (code === 'declined') return;
+                if (code === 'host_unavailable') toast('Este aplicativo não salva arquivos. Abra a página no navegador ou no computador.', true);
+                else toast(`Não foi possível salvar o arquivo (${code || 'erro'}).`, true);
+            }
+            return;
+        }
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url; a.download = filename;
+        document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 2000);
+    }
+
+    function applyFilters() {
+      const term = document.getElementById('searchInput').value.toLowerCase();
+      const filtered = rawData.filter(d => {
+        const matchesSearch = String(d.cidade).toLowerCase().includes(term) || String(d.uf).toLowerCase().includes(term);
+        if (selectedCities.size && !selectedCities.has(d.cidadeKey)) return false;
+        const matchesCategory = currentCategoryFilter === 'all' ? true : d.logisticsDetractorsNps > 0;
+        return matchesSearch && matchesCategory;
+      });
+      renderDashboard(filtered);
+    }
+
+    function renderDashboard(data) {
+      if (data.length === 0 && rawData.length === 0) {
+          document.getElementById('dashboardContainer').classList.add('hidden');
+          document.getElementById('downloadBtn').classList.add('hidden');
+          return;
+      }
+      document.getElementById('dashboardContainer').classList.remove('hidden');
+      document.getElementById('downloadBtn').classList.remove('hidden');
+
+      document.getElementById('logisticsBadge').innerText = rawData.filter(d => d.logisticsDetractorsNps > 0).length;
+
+      const term = document.getElementById('searchInput').value.trim();
+      const kpiBase = (!term && currentCategoryFilter === 'all' && !selectedCities.size) ? allData : data;
+      const sum = (f) => kpiBase.reduce((a, b) => a + b[f], 0);
+      const totalNps = sum('totalNps'), promotores = sum('promotores'), neutros = sum('neutros'), detratores = sum('detratores');
+      const npsGeral = totalNps > 0 ? (promotores - detratores) / totalNps * 100 : null;
+      const totalRatingSum = sum('ratingSum'), totalRatingCount = sum('totalRating');
+      const ratingPromotores = sum('ratingPromotores'), ratingDetratores = sum('ratingDetratores');
+      const ratingGeral = totalRatingCount > 0 ? (totalRatingSum / totalRatingCount).toFixed(2) : null;
+
+      const kpiNps = document.getElementById('kpiNps');
+      if (npsGeral !== null) {
+          kpiNps.innerText = (npsGeral > 0 ? '+' : '') + npsGeral.toFixed(1) + '%';
+          kpiNps.className = 'text-3xl font-extrabold mt-1 ' + (npsGeral >= 75 ? 'text-emerald-600' : npsGeral >= 50 ? 'text-blue-600' : npsGeral >= 0 ? 'text-amber-500' : 'text-rose-600');
+      } else {
+          kpiNps.innerText = '-';
+          kpiNps.className = 'text-3xl font-extrabold text-slate-400 mt-1';
+      }
+      const share = (v, t) => t ? (v / t * 100).toFixed(1) : 0;
+      document.getElementById('kpiTotalNps').innerText = totalNps;
+      document.getElementById('kpiPromotores').innerText = `${promotores} (${share(promotores, totalNps)}%)`;
+      document.getElementById('kpiNeutros').innerText = `${neutros} (${share(neutros, totalNps)}%)`;
+      document.getElementById('kpiDetratores').innerText = `${detratores} (${share(detratores, totalNps)}%)`;
+      document.getElementById('kpiRating').innerText = ratingGeral ?? '-';
+      document.getElementById('kpiTotalRating').innerText = totalRatingCount;
+      document.getElementById('kpiRatingPromotores').innerText = `${ratingPromotores} (${share(ratingPromotores, totalRatingCount)}%)`;
+      document.getElementById('kpiRatingDetratores').innerText = `${ratingDetratores}`;
+      document.getElementById('kpiRatingDetractorsBadge').innerText = ratingDetratores;
+      document.getElementById('kpiNpsLogisticsBadge').innerText = selectedCities.size ? npsLogisticsDetractorsList.filter(d => selectedCities.has(d.cidadeKey)).length : npsLogisticsDetractorsList.length;
+
+      const tbody = document.getElementById('tableBody');
+      if (data.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="12" class="py-8 text-center text-slate-400">Nenhum município encontrado com os filtros aplicados.</td></tr>`;
+        return;
+      }
+      let html = '';
+      data.forEach(row => {
+        const avgRating = row.totalRating > 0 ? (row.ratingSum / row.totalRating).toFixed(2) : '-';
+        const peso = row.totalNps > 0 ? ((row.totalNps / (totalNps || 1)) * 100).toFixed(1) + '%' : '-';
+        const npsLogButton = row.logisticsDetractorsNps > 0
+            ? `<button onclick="openNpsLogisticsModal('${row.cidadeKey}')" class="inline-flex items-center gap-1 bg-rose-100 hover:bg-rose-200 text-rose-800 font-bold px-2 py-0.5 rounded-md text-xs transition shadow-sm"><span>🚚 ${row.logisticsDetractorsNps} Motivo(s)</span></button>`
+            : `<span class="text-slate-300">-</span>`;
+        const ratingDetButton = row.ratingDetratores > 0
+            ? `<button onclick="openRatingDetractorsModal('${row.cidadeKey}')" class="inline-flex items-center gap-1 bg-blue-100 hover:bg-blue-200 text-blue-900 font-bold px-2 py-0.5 rounded-md text-xs transition shadow-sm"><span>🔍 ${row.ratingDetratores} PDV(s)</span></button>`
+            : `<span class="text-slate-300">-</span>`;
+        html += `
+          <tr class="hover:bg-slate-50 transition border-b border-slate-100">
+            <td class="py-3 px-4 font-semibold text-slate-500">${esc(row.uf)}</td>
+            <td class="py-3 px-4 font-medium text-slate-900">${esc(row.cidade)}</td>
+            <td class="py-3 px-4 text-center border-l border-slate-200 bg-emerald-50/20">${row.totalNps > 0 ? row.totalNps : '-'}</td>
+            <td class="py-3 px-4 text-center font-bold text-slate-500 bg-slate-50/50">${peso}</td>
+            <td class="py-3 px-4 text-center text-emerald-600 font-medium bg-emerald-50/20">${row.totalNps > 0 ? row.promotores : '-'}</td>
+            <td class="py-3 px-4 text-center text-amber-500 font-medium bg-emerald-50/20">${row.totalNps > 0 ? row.neutros : '-'}</td>
+            <td class="py-3 px-4 text-center text-rose-600 font-medium bg-emerald-50/20">${row.totalNps > 0 ? row.detratores : '-'}</td>
+            <td class="py-3 px-4 text-right bg-emerald-50/20">${getZoneBadge(row.nps)}</td>
+            <td class="py-3 px-4 text-center border-l border-slate-200 bg-rose-50/20">${npsLogButton}</td>
+            <td class="py-3 px-4 text-center border-l border-slate-200 bg-blue-50/20">${row.totalRating > 0 ? row.totalRating : '-'}</td>
+            <td class="py-3 px-4 text-center font-bold text-blue-600 bg-blue-50/20">${avgRating} ${avgRating !== '-' ? '<span class="star-rating text-xs">★</span>' : ''}</td>
+            <td class="py-3 px-4 text-center bg-blue-50/20">${ratingDetButton}</td>
+          </tr>`;
+      });
+      tbody.innerHTML = html;
+    }
+
+    document.getElementById('searchInput').addEventListener('input', applyFilters);
+
+    // ================== LEITURA DOS ARQUIVOS ==================
+    function isLogisticsDetractor(row) {
+        const textFields = ['Área', 'Logística', 'Motivo', 'Comentário', 'CXC', 'Vendas', 'App Bees'];
+        let combinedText = '';
+        for (let field of textFields) {
+            const val = findCol(row, [field]);
+            if (val) combinedText += ' ' + val.toString().toLowerCase();
+        }
+        const keywords = ['entrega', 'logistica', 'logística', 'atraso', 'atrasad', 'transporte', 'motorista', 'avariad', 'amassad', 'falta', 'faltando', 'carregamento', 'deposito', 'frot'];
+        return keywords.some(kw => combinedText.includes(kw));
+    }
+
+    function processSheet(json, fileName) {
+        const firstRow = json[0] || {};
+        const hasProbabilidadeCol = findCol(firstRow, ['Probabilidade de Recomendar']) !== null;
+        const hasAvaliacaoCol = findCol(firstRow, ['Avaliação', 'Avaliacao']) !== null;
+        const fn = fileName.toLowerCase();
+        const isNpsFile = hasProbabilidadeCol || (fn.includes('nps') && !hasAvaliacaoCol);
+        const isRatingFile = (hasAvaliacaoCol && !hasProbabilidadeCol) || fn.includes('rating') || fn.includes('planificador');
+
+        json.forEach(row => {
+          const rawCidade = findCol(row, ['Cidade', 'Município', 'Municipio', 'PDV Cidade']);
+          const rawUf = findCol(row, ['UF', 'Estado']);
+          const cidade = normalizeCityName(rawCidade);
+          const excluded = isExcludedCity(cidade);      // fica fora da tabela e do NPS CDD, mas entra no total geral (igual ao BI)
+          const uf = normalizeUF(rawUf);
+          const key = `${uf}_${cidade}`;
+
+          if (!globalGrouped[key]) {
+            globalGrouped[key] = {
+                uf: uf === '-' ? (rawUf || '-') : uf,
+                cidade: cidade,
+                cidadeKey: cidade,
+                totalNps: 0, promotores: 0, neutros: 0, detratores: 0,
+                totalRating: 0, ratingSum: 0, ratingPromotores: 0, ratingDetratores: 0,
+                logisticsDetractorsNps: 0,
+                excluded
+            };
+          }
+          const g = globalGrouped[key];
+
+          // ---------- NPS ----------
+          if (isNpsFile) {
+             const probVal = findCol(row, ['Probabilidade de Recomendar']);
+             if (probVal !== null && probVal !== undefined && String(probVal).trim() !== '') {
+                 const probStr = probVal.toString().toLowerCase().trim();
+                 const num = parseFloat(probVal);
+                 let cat = null; // 0 = promotor, 1 = neutro, 2 = detrator
+                 if (probStr === 'promotor') cat = 0;
+                 else if (probStr === 'neutro') cat = 1;
+                 else if (probStr === 'detrator') cat = 2;
+                 else if (!isNaN(num)) cat = num >= 9 ? 0 : num >= 7 ? 1 : 2;
+
+                 if (cat !== null) {
+                     npsResponses.push({ key: cidade, uf, date: toIsoDate(findCol(row, ['Data da Resposta', 'Data Resposta', 'Data'])), cat });
+                     g.totalNps++;
+                     if (cat === 0) g.promotores++;
+                     else if (cat === 1) g.neutros++;
+                     else {
+                         g.detratores++;
+                         if (isLogisticsDetractor(row)) {
+                             g.logisticsDetractorsNps++;
+                             npsLogisticsDetractorsList.push({
+                                 cidade: rawCidade || 'Não Informado', cidadeKey: cidade, uf,
+                                 chave: findCol(row, ['Chave', 'Survey ID', 'Cod PDV']) || 'S/N',
+                                 bairro: findCol(row, ['Bairro']) || 'Centro',
+                                 segmento: findCol(row, ['Segmentação Primária', 'Segmento']) || 'PDV',
+                                 area: findCol(row, ['Área', 'Logística']) || 'Entrega de Produtos',
+                                 comentario: findCol(row, ['Comentário']) || '',
+                                 cxc: findCol(row, ['CXC']) || '',
+                                 nota: findCol(row, ['Nota Ambev']) ?? null
+                             });
+                         }
+                     }
+                 }
+             }
+          }
+
+          // ---------- RATING ----------
+          if (isRatingFile) {
+             const notaVal = findCol(row, ['Avaliação', 'Avaliacao']);
+             if (notaVal !== null && notaVal !== undefined && !isNaN(parseFloat(notaVal))) {
+                 const r = parseFloat(notaVal);
+                 g.totalRating++;
+                 g.ratingSum += r;
+                 if (r >= 4) g.ratingPromotores++;
+                 else {
+                     g.ratingDetratores++;
+                     const codPdv = findCol(row, ['Cod PDV', 'Codigo PDV', 'Código PDV', 'Cod_PDV']) || 'S/N';
+                     const nomePdv = findCol(row, ['Nome Fantasia', 'Nome PDV', 'Razão Social', 'Cliente']) || 'Desconhecido';
+                     const motivo = findCol(row, ['Motivo', 'Motivo da Avaliação', 'Área']) || '-';
+                     const comentario = findCol(row, ['Comentário', 'Comentario', 'Observação']) || '';
+                     const motorista = findCol(row, ['Motorista', 'Nome Motorista', 'Driver']);
+                     const ajudante = findCol(row, ['Ajudante 1', 'Ajudante', 'Auxiliar']);
+                     const supervisor = findCol(row, ['Supervisor Rota', 'Supervisor']);
+                     const telefone = findCol(row, ['Telefone(s)', 'Telefone', 'Contato']);
+
+                     const existingIdx = ratingDetractorsList.findIndex(item => item.codPdv == codPdv && item.cidadeKey == cidade);
+                     if (existingIdx >= 0) {
+                         const ex = ratingDetractorsList[existingIdx];
+                         if (motorista) ex.motorista = motorista;
+                         if (ajudante) ex.ajudante = ajudante;
+                         if (supervisor) ex.supervisor = supervisor;
+                         if (telefone) ex.telefone = telefone;
+                         if (nomePdv && nomePdv !== 'Desconhecido') ex.nomePdv = nomePdv;
+                     } else {
+                         ratingDetractorsList.push({ cidade: rawCidade || 'Não Informado', cidadeKey: cidade, uf, codPdv, nomePdv, nota: r, motivo, comentario, motorista, ajudante, supervisor, telefone });
+                     }
+                 }
+             }
+          }
+        });
+    }
+
+    // Detecta se a planilha é um NPS CDD já pronto (tem cabeçalho "NPS Atual")
+    function findCddHeader(aoa) {
+        for (let i = 0; i < Math.min(aoa.length, 15); i++) {
+            const row = (aoa[i] || []).map(v => String(v ?? '').trim().toUpperCase());
+            const iCity = row.indexOf('CIDADE');
+            const iAtual = row.findIndex(v => v === 'NPS ATUAL');
+            if (iCity >= 0 && iAtual >= 0) {
+                return { row: i, iCity, iAtual,
+                         iG: row.indexOf('PROMOTORES'), iI: row.indexOf('DETRATORES'),
+                         iC: row.findIndex(v => v.startsWith('TOTAL RESPOSTAS (NPS)')), iH: row.indexOf('NEUTROS') };
+            }
+        }
+        return null;
+    }
+
+    // Lê um NPS CDD de fechamento e guarda como referência do mês (data vem do nome: NPS_CDD_30.11)
+    function loadReferenceFromCdd(aoa, hdr, fileName) {
+        const m = fileName.match(/(\d{1,2})[._-](\d{1,2})(?:[._-](\d{2,4}))?/);
+        if (!m) return { ok: false, msg: `${fileName}: não achei a data no nome (ex.: NPS_CDD_30.11).` };
+        const day = Number(m[1]), month = Number(m[2]);
+        const rep = document.getElementById('reportDate').value || isoLocal(new Date());
+        let year = m[3] ? Number(m[3].length === 2 ? '20' + m[3] : m[3]) : Number(rep.slice(0, 4));
+        if (!m[3] && month > Number(rep.slice(5, 7))) year -= 1;
+        const key = `${year}-${pad2(month)}`;
+
+        const cities = {};
+        let total = null, G = 0, I = 0, C = 0;
+        for (let i = hdr.row + 1; i < aoa.length; i++) {
+            const r = aoa[i] || [];
+            const name = r[hdr.iCity];
+            if (name === undefined || name === null || String(name).trim() === '') continue;
+            if (String(name).toUpperCase().includes('TOTAL')) { total = r[hdr.iAtual]; break; }
+            const v = r[hdr.iAtual];
+            cities[normalizeCityName(name)] = (typeof v === 'number') ? v : 'sem dados';
+            const g = Number(r[hdr.iG]) || 0, h = Number(r[hdr.iH]) || 0, d = Number(r[hdr.iI]) || 0;
+            G += g; I += d; C += g + h + d;
+        }
+        if (typeof total !== 'number') total = C > 0 ? (G - I) / C : null;
+
+        const existing = refMonths[key];
+        if (existing && existing.day > day) {
+            return { ok: true, msg: `${fileName}: ignorado — já existe referência de ${MONTH_NAMES[month - 1]} com dia ${existing.day}.` };
+        }
+        refMonths[key] = { day, total, cities, source: fileName };
+        saveRefMonths();
+        return { ok: true, msg: `${fileName}: referência de ${MONTH_NAMES[month - 1]}/${year} (dia ${day}) atualizada.` };
+    }
+
+    function readFile(file) {
+        return new Promise((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = (evt) => {
+                try { resolve(XLSX.read(evt.target.result, { type: 'binary' })); } catch (err) { reject(err); }
+            };
+            reader.onerror = reject;
+            reader.readAsBinaryString(file);
+        });
+    }
+
+    document.getElementById('fileInput').addEventListener('change', async (e) => {
+      const files = [...(e.target.files || [])];
+      e.target.value = '';
+      if (files.length === 0) return;
+      await processFiles(files);
+      lastLoadedFiles = files;
+      cloudShowLocal();
+    });
+
+    // Processa os arquivos (do computador ou baixados dos dados salvos)
+    async function processFiles(files, loadingMsg) {
+      document.getElementById('loadingText').innerText = loadingMsg || 'Processando planilhas e equipes de entrega...';
+      document.getElementById('loadingOverlay').style.display = 'flex';
+      globalGrouped = {};
+      ratingDetractorsList = [];
+      npsLogisticsDetractorsList = [];
+      npsResponses = [];
+      atualAgg = null;
+      const fileListEl = document.getElementById('fileList');
+      fileListEl.innerHTML = '';
+
+      for (const file of files) {
+          try {
+              const wb = await readFile(file);
+              const ws = wb.Sheets[wb.SheetNames[0]];
+              const aoa = XLSX.utils.sheet_to_json(ws, { header: 1, defval: null });
+              const hdr = findCddHeader(aoa);
+              if (hdr) {
+                  const res = loadReferenceFromCdd(aoa, hdr, file.name);
+                  fileListEl.innerHTML += `<li>${esc(res.msg)}</li>`;
+                  continue;
+              }
+              // Relatório do dia já exportado (Relatorio_Consolidado): vira a fonte do "Atual"
+              const agg = parseCityAggregate(aoa);
+              if (agg && findCol(XLSX.utils.sheet_to_json(ws)[0] || {}, ['Probabilidade de Recomendar']) === null) {
+                  agg.source = file.name;
+                  atualAgg = agg;
+                  const iso = dateFromFileName(file.name);
+                  if (iso) {
+                      document.getElementById('reportDate').value = iso;
+                      document.getElementById('d1Date').value = defaultD1(iso);
+                  }
+                  fileListEl.innerHTML += `<li><strong>${esc(file.name)}</strong>: relatório do dia usado como <strong>Atual</strong> do NPS CDD (${agg.total} respostas)${iso ? ' — data do relatório ' + brDate(iso) : ''}</li>`;
+                  continue;
+              }
+              const json = XLSX.utils.sheet_to_json(ws);
+              processSheet(json, file.name);
+              fileListEl.innerHTML += `<li><strong>${esc(file.name)}</strong> (${json.length} registros)</li>`;
+          } catch (err) {
+              fileListEl.innerHTML += `<li class="text-rose-700"><strong>${esc(file.name)}</strong>: erro ao ler (${esc(err.message)})</li>`;
+          }
+      }
+      document.getElementById('fileListContainer').classList.remove('hidden');
+
+      allData = Object.values(globalGrouped);
+      rawData = Object.values(globalGrouped).filter(item => !item.excluded).map(item => ({
+        ...item,
+        nps: item.totalNps > 0 ? ((item.promotores - item.detratores) / item.totalNps) * 100 : null
+      })).filter(a => a.totalNps > 0 || a.totalRating > 0)
+        .sort((a, b) => {
+          const npsA = a.nps !== null ? a.nps : -999, npsB = b.nps !== null ? b.nps : -999;
+          return npsB - npsA || b.totalRating - a.totalRating || b.totalNps - a.totalNps;
+      });
+
+      document.getElementById('searchInput').value = '';
+      selectedCities = new Set();
+      buildCityFilter();
+      setCategoryFilter('all');
+      refreshCdd();
+      document.getElementById('loadingOverlay').style.display = 'none';
+    }
+
+    document.getElementById('refInput').addEventListener('change', async (e) => {
+        const msgs = [];
+        for (const file of e.target.files) {
+            try {
+                const wb = await readFile(file);
+                const aoa = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, defval: null });
+                const hdr = findCddHeader(aoa);
+                msgs.push(hdr ? loadReferenceFromCdd(aoa, hdr, file.name).msg : `${file.name}: não parece um NPS CDD (sem coluna "NPS Atual").`);
+            } catch (err) { msgs.push(`${file.name}: erro ao ler (${err.message})`); }
+        }
+        e.target.value = '';
+        alertBox(msgs.join('\n'));
+        refreshCdd();
+    });
+
+    // Lê contagens por cidade (Promotores / Neutros / Detratores) de um relatório exportado ou de um NPS CDD
+    function parseCityAggregate(aoa) {
+        for (let i = 0; i < Math.min(aoa.length, 15); i++) {
+            const row = (aoa[i] || []).map(v => String(v ?? '').trim().toUpperCase());
+            const iCity = row.indexOf('CIDADE'), iP = row.indexOf('PROMOTORES'), iN = row.indexOf('NEUTROS'), iD = row.indexOf('DETRATORES');
+            if (iCity < 0 || iP < 0 || iN < 0 || iD < 0) continue;
+            const cities = {};
+            let total = 0;
+            for (let j = i + 1; j < aoa.length; j++) {
+                const r = aoa[j] || [];
+                const name = r[iCity];
+                if (name === null || name === undefined || String(name).trim() === '') continue;
+                if (String(name).toUpperCase().includes('TOTAL')) break;
+                const key = normalizeCityName(name);
+                if (isExcludedCity(key)) continue;
+                const c = cities[key] ||= [0, 0, 0];
+                c[0] += Number(r[iP]) || 0; c[1] += Number(r[iN]) || 0; c[2] += Number(r[iD]) || 0;
+                total += (Number(r[iP]) || 0) + (Number(r[iN]) || 0) + (Number(r[iD]) || 0);
+            }
+            return { cities, total };
+        }
+        return null;
+    }
+
+    // "relatorio_10.11_nps_cdd.xlsx" → "2026-11-10" (ano do relatório atual; se o mês for maior, ano anterior)
+    function dateFromFileName(name) {
+        const m = name.match(/(\d{1,2})[._-](\d{1,2})(?:[._-](\d{4}|\d{2}))?(?!\d)/);
+        if (!m) return null;
+        const day = Number(m[1]), month = Number(m[2]);
+        if (month < 1 || month > 12 || day < 1 || day > 31) return null;
+        const today = new Date();
+        let year = m[3] ? Number(m[3].length === 2 ? '20' + m[3] : m[3]) : today.getFullYear();
+        if (!m[3] && month > today.getMonth() + 1) year -= 1;
+        return `${year}-${pad2(month)}-${pad2(day)}`;
+    }
+
+    document.getElementById('d1Input').addEventListener('change', async (e) => {
+        const file = e.target.files[0];
+        e.target.value = '';
+        if (!file) return;
+        try {
+            const wb = await readFile(file);
+            const aoa = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, defval: null });
+            const agg = parseCityAggregate(aoa);
+            if (!agg) { toast(`${file.name}: não encontrei as colunas Cidade / Promotores / Neutros / Detratores.`, true); return; }
+            agg.source = file.name;
+            d1Agg = agg;
+            const iso = dateFromFileName(file.name);
+            if (iso) document.getElementById('d1Date').value = iso;
+        } catch (err) { toast(`${file.name}: erro ao ler (${err.message})`, true); }
+        refreshCdd();
+    });
+    document.getElementById('d1Clear').addEventListener('click', () => { d1Agg = null; refreshCdd(); });
+
+    function alertBox(text) {
+        const el = document.getElementById('refStatus');
+        el.dataset.extra = text;
+        refreshCdd();
+    }
+
+    // ================== NPS CDD: CÁLCULO ==================
+    function computeCdd() {
+        const reportIso = document.getElementById('reportDate').value;
+        const d1Iso = document.getElementById('d1Date').value;
+        const [Y, M] = reportIso.split('-').map(Number);
+        const mA = shiftMonth(Y, M, -2), mB = shiftMonth(Y, M, -1);
+        const refA = refMonths[mA.key] || null, refB = refMonths[mB.key] || null;
+        // mês do relatório = mês do dia anterior (o relatório do dia X mostra respostas até X-1)
+        const dayBefore = (iso) => { const d = parseIso(iso); d.setDate(d.getDate() - 1); return isoLocal(d); };
+        const curMonth = dayBefore(reportIso).slice(0, 7);
+
+        const agg = {};
+        const ensure = (k) => (agg[k] ||= { key: k, cur: [0, 0, 0], prev: [0, 0, 0] });
+
+        // Atual: NPS bruto (por data) ou, se não houver, o relatório do dia carregado
+        if (npsResponses.length) {
+            npsResponses.forEach(r => {
+                if (!r.date || (r.date.slice(0, 7) === curMonth && r.date < reportIso)) ensure(r.key).cur[r.cat]++;
+            });
+        } else if (atualAgg) {
+            Object.entries(atualAgg.cities).forEach(([k, v]) => { const e = ensure(k); e.cur = [...v]; });
+        }
+        // D-1: arquivo de ontem (se carregado) ou NPS bruto filtrado pela data do relatório anterior
+        const hist = history[d1Iso];
+        let d1Source;
+        if (d1Agg) {
+            d1Source = { type: 'file', label: d1Agg.source, total: d1Agg.total };
+            Object.entries(d1Agg.cities).forEach(([k, v]) => { const e = ensure(k); e.prev = [...v]; });
+        } else if (hist) {
+            d1Source = { type: 'history', label: brDate(d1Iso), total: hist.total };
+            Object.entries(hist.cities).forEach(([k, v]) => { if (!isExcludedCity(k)) { const e = ensure(k); e.prev = [...v]; } });
+        } else {
+            d1Source = { type: 'dates', label: brDate(d1Iso) };
+            npsResponses.forEach(r => {
+                if (!r.date || (r.date.slice(0, 7) === curMonth && r.date < d1Iso)) ensure(r.key).prev[r.cat]++;
+            });
+        }
+        const curByCity = {};
+        Object.values(agg).forEach(a => { if (!isExcludedCity(a.key)) curByCity[a.key] = [...a.cur]; });
+        const prevByCity = {};
+        Object.values(agg).forEach(a => { if (!isExcludedCity(a.key)) prevByCity[a.key] = [...a.prev]; });
+        // Cidades dos meses de referência também entram (com 0 respostas), como nas planilhas anteriores
+        [refA, refB].forEach(ref => { if (ref) Object.keys(ref.cities).forEach(k => { if (!isExcludedCity(k)) ensure(k); }); });
+
+        const refVal = (ref, k) => {
+            if (!ref) return 'sem dados';
+            const v = ref.cities[k];
+            return (typeof v === 'number') ? v : 'sem dados';
+        };
+        const npsOf = (a) => { const t = a[0] + a[1] + a[2]; return t > 0 ? (a[0] - a[2]) / t : null; };
+
+        const rows = Object.values(agg).filter(a => !isExcludedCity(a.key)).map(a => {
+            const C = a.cur[0] + a.cur[1] + a.cur[2];
+            const D = a.prev[0] + a.prev[1] + a.prev[2];
+            return {
+                cidade: a.key, C, D, G: a.cur[0], H: a.cur[1], I: a.cur[2],
+                J: refVal(refA, a.key), K: refVal(refB, a.key),
+                L: npsOf(a.prev), M: npsOf(a.cur)
+            };
+        });
+        // Ordem das planilhas: NPS Atual do menor para o maior; empate em ordem alfabética; cidades sem respostas no fim
+        rows.sort((a, b) => {
+            if ((a.M === null) !== (b.M === null)) return a.M === null ? 1 : -1;
+            if (a.M !== null && a.M !== b.M) return a.M - b.M;
+            return a.cidade.localeCompare(b.cidade, 'pt-BR');
+        });
+
+        const tot = (f) => rows.reduce((s, r) => s + r[f], 0);
+        const C = tot('C'), D = tot('D'), G = tot('G'), H = tot('H'), I = tot('I');
+        let pP = 0, pD = 0;
+        Object.values(agg).filter(a => !isExcludedCity(a.key)).forEach(a => { pP += a.prev[0]; pD += a.prev[2]; });
+        const totals = {
+            C, D, G, H, I,
+            J: refA && typeof refA.total === 'number' ? refA.total : 'sem dados',
+            K: refB && typeof refB.total === 'number' ? refB.total : 'sem dados',
+            L: D > 0 ? (pP - pD) / D : null,
+            M: C > 0 ? (G - I) / C : null
+        };
+        return { reportIso, d1Iso, labelA: mA.label, labelB: mB.label, refA, refB, keyA: mA.key, keyB: mB.key, rows, totals, d1Source, curByCity, prevByCity };
+    }
+
+    function cddFileName(reportIso) {
+        return `NPS CDD_${reportIso.slice(8, 10)}.${reportIso.slice(5, 7)}.xlsx`;
+    }
+
+    // ================== NPS CDD: PRÉ-VISUALIZAÇÃO ==================
+    // Mesma regra da formatação condicional das planilhas (colunas J, K, L, M):
+    // mínimo = vermelho F8696B | percentil 50 = amarelo FFEB84 | 75% da faixa (mín→máx) = verde 63BE7B
+    function excelScaleHex(v, values) {
+        if (typeof v !== 'number' || !isFinite(v)) return null;
+        const nums = values.filter(x => typeof x === 'number' && isFinite(x)).sort((a, b) => a - b);
+        if (!nums.length) return null;
+        const min = nums[0], max = nums[nums.length - 1];
+        const pos = (nums.length - 1) * 0.5, lo = Math.floor(pos);          // PERCENTIL.INC(…; 0,5)
+        const mid = nums[lo] + (nums[Math.min(lo + 1, nums.length - 1)] - nums[lo]) * (pos - lo);
+        const top = min + (max - min) * 0.75;                               // "Percentual 75"
+        const R = [248, 105, 107], Yl = [255, 235, 132], Gn = [99, 190, 123];
+        const mix = (c1, c2, t) => c1.map((c, i) => Math.round(c + (c2[i] - c) * Math.max(0, Math.min(1, t))));
+        let rgb;
+        if (max === min) rgb = Yl;
+        else if (v <= min) rgb = R;
+        else if (v >= top) rgb = Gn;
+        else if (v < mid) rgb = mix(R, Yl, (v - min) / (mid - min));
+        else rgb = mix(Yl, Gn, top === mid ? 1 : (v - mid) / (top - mid));
+        return rgb.map(c => c.toString(16).padStart(2, '0')).join('').toUpperCase();
+    }
+    function scaleColor(v, values) {
+        const hex = excelScaleHex(v, values);
+        return hex ? `background:#${hex}` : '';
+    }
+
+    // Totais dos meses (J39 / K39) podem ser digitados — ex.: NPS oficial do mês
+    function setMonthTotal(key, label, txt) {
+        const n = parseFloat(String(txt).replace('%', '').replace(',', '.'));
+        if (isNaN(n)) return;
+        if (!refMonths[key]) refMonths[key] = { day: 0, total: null, cities: {}, source: 'digitado' };
+        else refMonths[key] = { ...refMonths[key] };
+        refMonths[key].total = n / 100;
+        refMonths[key].totalEditado = true;
+        saveRefMonths();
+        refreshCdd();
+    }
+
+    function refreshCdd() {
+        const panel = document.getElementById('cddPanel');
+        if (npsResponses.length === 0 && !atualAgg) {
+            panel.classList.add('hidden');
+            document.getElementById('downloadCddBtn').classList.add('hidden');
+            return;
+        }
+        panel.classList.remove('hidden');
+        document.getElementById('downloadCddBtn').classList.remove('hidden');
+
+        const d1DateInput = document.getElementById('d1Date');
+        d1DateInput.disabled = !!d1Agg;
+        d1DateInput.classList.toggle('opacity-50', !!d1Agg);
+        document.getElementById('d1Clear').classList.toggle('hidden', !d1Agg);
+
+        const rep = computeCdd();
+        const t = rep.totals;
+
+        const d1Status = document.getElementById('d1FileStatus');
+        const src = rep.d1Source;
+        if (src.type === 'file') d1Status.innerHTML = `D-1 vindo do arquivo <strong>${esc(src.label)}</strong> (${src.total} respostas).`;
+        else if (src.type === 'history') d1Status.innerHTML = `D-1 automático: <strong>resultado salvo do dia ${src.label}</strong> (${src.total} respostas) — gravado neste navegador quando o NPS CDD desse dia foi exportado.`;
+        else if (npsResponses.length) d1Status.innerHTML = `D-1 automático: <strong>respostas do NPS antes de ${src.label}</strong> (pela Data da Resposta — é o que o relatório de ${src.label} mostrou). Não há resultado salvo desse dia neste navegador.`;
+        else d1Status.innerText = 'Sem NPS bruto e sem resultado salvo: carregue aqui o relatório de ontem para preencher o D-1.';
+        document.getElementById('cddFileNameLabel').innerText = cddFileName(rep.reportIso).replace('.xlsx', '');
+        document.getElementById('cddTotCur').innerText = t.C;
+        document.getElementById('cddTotPrev').innerText = t.D + (t.C - t.D ? `  (+${t.C - t.D})` : '');
+        document.getElementById('cddNpsCur').innerText = pct(t.M);
+        // NPS com todas as cidades (mesmo critério do BI "NPS Revenda"), só para comparação
+        const geral = [0, 0, 0];
+        const mCur = (() => { const d = parseIso(rep.reportIso); d.setDate(d.getDate() - 1); return isoLocal(d).slice(0, 7); })();
+        npsResponses.forEach(r => { if (!r.date || (r.date.slice(0, 7) === mCur && r.date < rep.reportIso)) geral[r.cat]++; });
+        const geralTot = geral[0] + geral[1] + geral[2];
+        document.getElementById('cddGeral').innerHTML = (npsResponses.length && geralTot)
+            ? `Com todas as cidades (igual ao <strong>NPS Revenda</strong> do BI): <strong>${pct((geral[0] - geral[2]) / geralTot)}</strong> · ${geralTot} respostas. O NPS CDD acima não conta Não informado, Novo Horizonte do Sul, Paranhos e Paranaíba.`
+            : '';
+        const growth = (typeof t.M === 'number' && typeof t.L === 'number') ? t.M - t.L : null;
+        document.getElementById('cddNpsPrev').innerHTML = `${pct(t.L)} → <span class="${growth > 0 ? 'text-emerald-600' : growth < 0 ? 'text-rose-600' : 'text-slate-500'}">${growth === null ? '-' : (growth > 0 ? '+' : '') + pct(growth)}</span>`;
+
+        document.getElementById('refLabels').innerText = `NPS ${rep.labelA} e NPS ${rep.labelB}`;
+        const refLine = (label, key, ref) => {
+            const totalTxt = ref && typeof ref.total === 'number' ? (ref.total * 100).toFixed(1).replace('.', ',') : '';
+            const cities = ref && Object.keys(ref.cities || {}).length;
+            return `<span class="inline-flex items-center gap-1 mr-4 mt-1">${label}: ${cities ? esc(ref.source) : '<strong class="text-rose-700">cidades sem referência (carregue o NPS CDD do último dia do mês)</strong>'}
+                — total (linha TOTAL):
+                <input type="text" value="${totalTxt}" placeholder="ex.: 78,5" class="w-16 border border-amber-300 rounded px-1 py-0.5 text-right"
+                       ${VIEW_ONLY ? 'disabled' : ''} onchange="setMonthTotal('${key}','${label}', this.value)">%${ref && ref.totalEditado ? ' <em>(digitado)</em>' : ''}</span>`;
+        };
+        const extra = document.getElementById('refStatus').dataset.extra;
+        document.getElementById('refStatus').innerHTML = refLine(rep.labelA, rep.keyA, rep.refA) + refLine(rep.labelB, rep.keyB, rep.refB) +
+            (extra ? `<br><span class="text-slate-600">${esc(extra).replace(/\n/g, '<br>')}</span>` : '');
+
+        // datas das respostas do mês, para conferência
+        if (!npsResponses.length) { document.getElementById('respDates').innerText = atualAgg ? `Atual vindo de ${atualAgg.source} (relatório do dia, sem datas de resposta).` : ''; }
+        else {
+        const byDate = {};
+        npsResponses.forEach(r => { if (isExcludedCity(r.key)) return; const k = r.date || 'sem data'; byDate[k] = (byDate[k] || 0) + 1; });
+        document.getElementById('respDates').innerText = 'Respostas por data no arquivo NPS (já sem as cidades fora do filtro): ' +
+            Object.keys(byDate).sort().map(k => `${k === 'sem data' ? k : brDate(k)}: ${byDate[k]}`).join(' · ');
+        }
+
+        const colJ = rep.rows.map(r => r.J), colK = rep.rows.map(r => r.K), colL = rep.rows.map(r => r.L), colM = rep.rows.map(r => r.M);
+        const cellPct = (v, col) => `<td style="${scaleColor(v, col)}">${v === null ? 'sem dados' : pct(v)}</td>`;
+        let html = `<thead><tr><th class="text-left">Cidade</th><th>Total Respostas (NPS)</th><th>Total Respostas D-1</th><th>Diferença</th><th>Peso na Amostra (%)</th>
+            <th>Promotores</th><th>Neutros</th><th>Detratores</th><th>NPS ${rep.labelA}</th><th>NPS ${rep.labelB}</th><th>NPS D-1</th><th>NPS Atual</th><th>Crescimento</th></tr></thead><tbody>`;
+        rep.rows.forEach(r => {
+            const g = (typeof r.M === 'number' && typeof r.L === 'number') ? r.M - r.L : null;
+            html += `<tr><td class="city">${esc(r.cidade)}</td><td class="font-bold">${r.C}</td><td class="font-bold">${r.D}</td><td class="font-bold">${r.C - r.D}</td>
+                <td>${t.C && r.C ? pct(r.C / t.C) : '-'}</td><td class="p">${r.G}</td><td class="n">${r.H}</td><td class="d">${r.I}</td>
+                ${cellPct(r.J, colJ)}${cellPct(r.K, colK)}${cellPct(r.L, colL)}${cellPct(r.M, colM)}
+                <td class="cr" style="color:${g > 0 ? '#00B050' : g < 0 ? '#C00000' : 'inherit'}">${g === null ? '-' : pct(g)}</td></tr>`;
+        });
+        const g = (typeof t.M === 'number' && typeof t.L === 'number') ? t.M - t.L : null;
+        html += `<tr class="total"><td>TOTAL:</td><td>${t.C}</td><td>${t.D}</td><td>${t.C - t.D}</td><td>${t.C ? '100,0%' : '-'}</td><td>${t.G}</td><td>${t.H}</td><td>${t.I}</td>
+            <td>${pct(t.J)}</td><td>${pct(t.K)}</td><td>${t.L === null ? 'sem dados' : pct(t.L)}</td><td>${t.M === null ? 'sem dados' : pct(t.M)}</td><td>${g === null ? '-' : pct(g)}</td></tr></tbody>`;
+        document.getElementById('cddPreview').innerHTML = html;
+    }
+
+    // ================== NPS CDD: EXPORTAÇÃO EXCEL ==================
+    async function buildCddWorkbook(rep) {
+        const NAVY = 'FF1F4E79';
+        const wb = new ExcelJS.Workbook();
+        wb.creator = 'Dashboard NPS CDD';
+        const ws = wb.addWorksheet('Plan1');
+
+        const widths = { A: 19, B: 24.4, C: 20.4, D: 20.4, E: 14.1, F: 13.1, G: 11.4, H: 10, I: 10.6, J: 11.4, K: 11.9, L: 12.6, M: 10.9, N: 12.3 };
+        Object.entries(widths).forEach(([c, w]) => { ws.getColumn(c).width = w; });
+        ws.getColumn('A').hidden = true;   // coluna de conferência das cidades (não é mais necessária)
+
+        const thin = { style: 'thin', color: { argb: 'FF000000' } };
+        const box = { top: thin, left: thin, bottom: thin, right: thin };
+        const navyFill = { type: 'pattern', pattern: 'solid', fgColor: { argb: NAVY } };
+        const fill = (argb) => ({ type: 'pattern', pattern: 'solid', fgColor: { argb } });
+        const PCT = '0.0%';
+
+        // Título
+        ws.mergeCells('B1:N3');
+        const title = ws.getCell('B1');
+        title.value = 'NPS POR CIDADES ';
+        title.font = { name: 'Calibri', size: 26, bold: true, color: { argb: 'FFFFFFFF' } };
+        title.fill = navyFill;
+        title.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+
+        // Cabeçalho
+        const headers = ['Cidade', 'Total Respostas (NPS)', 'Total Respostas D-1', 'Diferença', 'Peso na Amostra (%)', 'Promotores', 'Neutros', 'Detratores',
+                         `NPS ${rep.labelA}`, `NPS ${rep.labelB}`, 'NPS D-1', 'NPS Atual', 'Crescimento'];
+        const hr = ws.getRow(4);
+        hr.height = 30;
+        headers.forEach((h, i) => {
+            const c = hr.getCell(i + 2);
+            c.value = h;
+            c.font = { name: 'Calibri', size: 11, bold: true, color: { argb: 'FFFFFFFF' } };
+            c.fill = navyFill;
+            c.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+        });
+
+        const first = 5;
+        const last = first + rep.rows.length - 1;
+        const totRow = last + 1;
+        const t = rep.totals;
+
+        const colVals = { J: rep.rows.map(r => r.J), K: rep.rows.map(r => r.K), L: rep.rows.map(r => r.L), M: rep.rows.map(r => r.M) };
+        rep.rows.forEach((r, idx) => {
+            const n = first + idx;
+            const row = ws.getRow(n);
+            const bold = { name: 'Calibri', size: 11, bold: true, color: { argb: 'FF000000' } };
+            const normal = { name: 'Calibri', size: 11, color: { argb: 'FF000000' } };
+            const center = { horizontal: 'center' };
+
+            const a = row.getCell('A'); a.value = r.cidade; a.fill = fill('FFFFFF00'); a.font = normal;
+            const b = row.getCell('B'); b.value = r.cidade; b.font = bold;
+
+            const c = row.getCell('C'); c.value = { formula: `G${n}+H${n}+I${n}`, result: r.C }; c.font = bold; c.alignment = center;
+            const d = row.getCell('D'); d.value = r.D; d.font = bold; d.alignment = center;
+            const e = row.getCell('E'); e.value = { formula: `C${n}-D${n}`, result: r.C - r.D }; e.font = bold; e.alignment = center;
+            const f = row.getCell('F');
+            f.value = r.C > 0 ? { formula: `C${n}/$C$${totRow}`, result: t.C ? r.C / t.C : 0 } : '-';
+            f.numFmt = PCT; f.font = normal; f.alignment = center;
+
+            [['G', r.G, 'FF92D050'], ['H', r.H, 'FFFFFF00'], ['I', r.I, 'FFFF0000']].forEach(([col, v, color]) => {
+                const cell = row.getCell(col);
+                cell.value = v; cell.fill = fill(color); cell.font = bold; cell.border = box;
+                cell.alignment = { horizontal: 'center', vertical: 'middle' };
+            });
+
+            const setPct = (col, v) => {
+                const cell = row.getCell(col); cell.value = v; cell.numFmt = PCT; cell.font = normal; cell.alignment = center;
+                const hex = excelScaleHex(v, colVals[col]);       // mesma cor da escala (para programas que não leem a formatação condicional)
+                if (hex) cell.fill = fill('FF' + hex);
+            };
+            setPct('J', r.J);
+            setPct('K', r.K);
+            setPct('L', r.L === null ? 'sem dados' : r.L);
+            const m = row.getCell('M');
+            m.value = r.M === null ? 'sem dados' : { formula: `(G${n}-I${n})/C${n}`, result: r.M };
+            m.numFmt = PCT; m.font = normal; m.alignment = center;
+            { const hex = excelScaleHex(r.M, colVals.M); if (hex) m.fill = fill('FF' + hex); }
+
+            const nn = row.getCell('N');
+            nn.value = (r.M !== null && r.L !== null) ? { formula: `M${n}-L${n}`, result: r.M - r.L } : '-';
+            nn.numFmt = PCT; nn.font = bold; nn.fill = fill('FFF2F2F2'); nn.border = box; nn.alignment = center;
+        });
+
+        // Linha TOTAL
+        const tr = ws.getRow(totRow);
+        const totCell = (col, value, fmt) => {
+            const c = tr.getCell(col);
+            c.value = value; c.fill = navyFill; c.border = box;
+            c.font = { name: 'Calibri', size: 11, bold: true, color: { argb: 'FFFFFFFF' } };
+            c.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+            if (fmt) c.numFmt = fmt;
+        };
+        totCell('B', 'TOTAL:');
+        totCell('C', { formula: `SUM(C${first}:C${last})`, result: t.C });
+        totCell('D', { formula: `SUM(D${first}:D${last})`, result: t.D });
+        totCell('E', { formula: `C${totRow}-D${totRow}`, result: t.C - t.D });
+        totCell('F', { formula: `SUM(F${first}:F${last})`, result: t.C ? 1 : 0 }, PCT);
+        totCell('G', { formula: `SUM(G${first}:G${last})`, result: t.G });
+        totCell('H', { formula: `SUM(H${first}:H${last})`, result: t.H });
+        totCell('I', { formula: `SUM(I${first}:I${last})`, result: t.I });
+        totCell('J', t.J, PCT);
+        totCell('K', t.K, PCT);
+        totCell('L', t.L === null ? 'sem dados' : t.L, PCT);
+        totCell('M', t.C > 0 ? { formula: `(G${totRow}-I${totRow})/C${totRow}`, result: t.M } : 'sem dados', PCT);
+        const nTot = tr.getCell('N');
+        nTot.value = (t.M !== null && t.L !== null) ? { formula: `M${totRow}-L${totRow}`, result: t.M - t.L } : '-';
+        nTot.numFmt = PCT; nTot.font = { name: 'Calibri', size: 11, bold: true }; nTot.border = box;
+        nTot.alignment = { horizontal: 'center' };
+
+        // Escala de cores (igual às planilhas: vermelho → amarelo → verde) nas colunas de NPS
+        if (rep.rows.length) {
+            ['J', 'K', 'L', 'M'].forEach((col, i) => {
+                ws.addConditionalFormatting({
+                    ref: `${col}${first}:${col}${last}`,
+                    rules: [{ type: 'colorScale', priority: i + 1,
+                              cfvo: [{ type: 'min' }, { type: 'percentile', value: 50 }, { type: 'percent', value: 75 }],
+                              color: [{ argb: 'FFF8696B' }, { argb: 'FFFFEB84' }, { argb: 'FF63BE7B' }] }]
+                });
+            });
+            // Crescimento: verde quando sobe, vermelho quando cai
+            ws.addConditionalFormatting({
+                ref: `N${first}:N${totRow}`,
+                rules: [
+                    { type: 'cellIs', operator: 'greaterThan', formulae: ['0'], priority: 10, style: { font: { color: { argb: 'FF00B050' }, bold: true } } },
+                    { type: 'cellIs', operator: 'lessThan', formulae: ['0'], priority: 11, style: { font: { color: { argb: 'FFC00000' }, bold: true } } }
+                ]
+            });
+        }
+        // Aba de conferência: base do dia e base de ontem (D-1), cidade por cidade
+        const wb2 = wb.addWorksheet('Base D-1');
+        const srcTxt = rep.d1Source.type === 'file' ? `arquivo ${rep.d1Source.label}`
+                     : rep.d1Source.type === 'history' ? `resultado salvo do NPS CDD de ${rep.d1Source.label}`
+                     : `respostas do NPS antes de ${rep.d1Source.label} (Data da Resposta)`;
+        wb2.getCell('A1').value = `Base do NPS CDD ${brDate(rep.reportIso)} — D-1 vindo de: ${srcTxt}`;
+        wb2.getCell('A1').font = { bold: true, size: 12 };
+        const h2 = ['Cidade', 'Promotores', 'Neutros', 'Detratores', 'Total', 'NPS', 'Promotores D-1', 'Neutros D-1', 'Detratores D-1', 'Total D-1', 'NPS D-1'];
+        h2.forEach((h, i) => {
+            const c = wb2.getRow(3).getCell(i + 1);
+            c.value = h; c.font = { bold: true, color: { argb: 'FFFFFFFF' } }; c.fill = navyFill;
+            c.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true }; c.border = box;
+        });
+        wb2.getRow(3).height = 30;
+        [26, 12, 10, 11, 9, 9, 14, 12, 13, 10, 10].forEach((w, i) => { wb2.getColumn(i + 1).width = w; });
+        rep.rows.forEach((r, i) => {
+            const n = 4 + i, cur = rep.curByCity[r.cidade] || [0, 0, 0], prev = rep.prevByCity[r.cidade] || [0, 0, 0];
+            const row = wb2.getRow(n);
+            row.values = [r.cidade, cur[0], cur[1], cur[2],
+                { formula: `B${n}+C${n}+D${n}`, result: cur[0] + cur[1] + cur[2] },
+                (cur[0] + cur[1] + cur[2]) ? { formula: `(B${n}-D${n})/E${n}`, result: r.M } : 'sem dados',
+                prev[0], prev[1], prev[2],
+                { formula: `G${n}+H${n}+I${n}`, result: prev[0] + prev[1] + prev[2] },
+                (prev[0] + prev[1] + prev[2]) ? { formula: `(G${n}-I${n})/J${n}`, result: r.L } : 'sem dados'];
+            row.getCell(1).font = { bold: true };
+            [6, 11].forEach(c => { row.getCell(c).numFmt = PCT; });
+            for (let c = 2; c <= 11; c++) row.getCell(c).alignment = { horizontal: 'center' };
+        });
+        const tn = 4 + rep.rows.length, last2 = tn - 1;
+        const tr2 = wb2.getRow(tn);
+        tr2.values = ['TOTAL:',
+            ...['B', 'C', 'D', 'E'].map(c => ({ formula: `SUM(${c}4:${c}${last2})` })),
+            { formula: `IF(E${tn}=0,"sem dados",(B${tn}-D${tn})/E${tn})` },
+            ...['G', 'H', 'I', 'J'].map(c => ({ formula: `SUM(${c}4:${c}${last2})` })),
+            { formula: `IF(J${tn}=0,"sem dados",(G${tn}-I${tn})/J${tn})` }];
+        for (let c = 1; c <= 11; c++) {
+            const cell = tr2.getCell(c);
+            cell.font = { bold: true, color: { argb: 'FFFFFFFF' } }; cell.fill = navyFill; cell.border = box;
+            cell.alignment = { horizontal: 'center' };
+            if (c === 6 || c === 11) cell.numFmt = PCT;
+        }
+        wb2.views = [{ state: 'frozen', ySplit: 3 }];
+
+        return wb;
+    }
+
+    async function exportNpsCdd() {
+        if (npsResponses.length === 0 && !atualAgg) { toast('Carregue o arquivo NPS (ou o relatório do dia) primeiro.', true); return; }
+        const rep = computeCdd();
+        const wb = await buildCddWorkbook(rep);
+        // guarda o resultado deste dia: amanhã ele vira o D-1 automaticamente
+        saveHistory(rep.reportIso, rep.curByCity, rep.totals.C);
+        refreshCdd();
+        const buf = await wb.xlsx.writeBuffer();
+        const blob = new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+        await saveFile(cddFileName(rep.reportIso), blob);
+    }
+    document.getElementById('downloadCddBtn').addEventListener('click', exportNpsCdd);
+    document.getElementById('downloadCddBtn2').addEventListener('click', exportNpsCdd);
+
+    // ================== DATAS ==================
+    (function initDates() {
+        const rd = document.getElementById('reportDate');
+        const d1 = document.getElementById('d1Date');
+        rd.value = isoLocal(new Date());
+        d1.value = defaultD1(rd.value);
+        rd.addEventListener('change', () => { if (rd.value) { d1.value = defaultD1(rd.value); refreshCdd(); } });
+        d1.addEventListener('change', () => { if (d1.value) refreshCdd(); });
+    })();
+
+    // ================== EXPORTAÇÃO DETALHADA (relatório anterior) ==================
+    document.getElementById('downloadBtn').addEventListener('click', () => {
+        if (rawData.length === 0) return;
+        const wb = XLSX.utils.book_new();
+        const currentActiveData = rawData.filter(d => currentCategoryFilter === 'all' ? true : d.logisticsDetractorsNps > 0);
+        const globalTotalNps = currentActiveData.reduce((a, b) => a + b.totalNps, 0);
+
+        const exportData = currentActiveData.map(row => ({
+            'UF': row.uf,
+            'Cidade': row.cidade,
+            'Total Respostas (NPS)': row.totalNps,
+            'Peso na Amostra (%)': row.totalNps > 0 ? row.totalNps / (globalTotalNps || 1) : null,
+            'Promotores': row.promotores,
+            'Neutros': row.neutros,
+            'Detratores': row.detratores,
+            'NPS da Cidade (%)': row.totalNps > 0 ? (row.promotores - row.detratores) / row.totalNps : null,
+            'Motivos Logística NPS (Qtd)': row.logisticsDetractorsNps,
+            'Total Avaliações (Rating)': row.totalRating,
+            'Nota Média (Rating)': row.totalRating > 0 ? parseFloat((row.ratingSum / row.totalRating).toFixed(2)) : null,
+            'Detratores Rating (Qtd)': row.ratingDetratores
+        }));
+        const ws = XLSX.utils.json_to_sheet(exportData);
+        const range = XLSX.utils.decode_range(ws['!ref']);
+        for (let R = range.s.r + 1; R <= range.e.r; ++R) {
+            [3, 7].forEach(C => { const ref = XLSX.utils.encode_cell({ r: R, c: C }); if (ws[ref] && typeof ws[ref].v === 'number') ws[ref].z = '0.0%'; });
+        }
+        XLSX.utils.book_append_sheet(wb, ws, 'Relatorio_Consolidado');
+
+        if (ratingDetractorsList.length > 0) {
+            XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(ratingDetractorsList.map(item => ({
+                'Código PDV': item.codPdv, 'Nome do PDV / Cliente': item.nomePdv, 'Cidade': item.cidade, 'UF': item.uf,
+                'Nota Avaliação': item.nota, 'Motivo Registrado': item.motivo,
+                'Motorista': item.motorista || 'Não informado', 'Ajudante': item.ajudante || 'Não informado',
+                'Supervisor Rota': item.supervisor || 'Não informado', 'Telefone': item.telefone || 'Não informado',
+                'Comentário do Cliente': item.comentario
+            }))), 'PDVs_Detratores_Rating');
+        }
+        if (npsLogisticsDetractorsList.length > 0) {
+            XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(npsLogisticsDetractorsList.map(item => ({
+                'Chave BEES / Cliente': item.chave, 'Cidade': item.cidade, 'UF': item.uf, 'Bairro': item.bairro,
+                'Segmentação': item.segmento, 'Nota Ambev (NPS)': item.nota !== null ? item.nota : 'Detrator',
+                'Área Reclamada': item.area, 'Comentário / Queixa Logística': item.comentario, 'Observações CXC': item.cxc
+            }))), 'Motivos_Logistica_NPS');
+        }
+        const out = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
+        saveFile(`Relatorio_Executivo_${currentCategoryFilter}.xlsx`, new Blob([out], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+    });
+
+    // ================== DADOS SALVOS (SUPABASE) ==================
+    // A chave abaixo é a chave pública do projeto: sozinha ela não lê nem grava nada.
+    // Ver e salvar os dados exige entrar com e-mail e senha (regras de segurança no banco).
+    const SUPABASE_URL = 'https://yedtswwdfbczsmcztawh.supabase.co';
+    const SUPABASE_KEY = 'sb_publishable_JKybuYGIazTej4LcKu5xeg_z1PTffKk';
+    const BUCKET = 'bases';
+    // Link dos gestores (index.html): só mostra os dados salvos, sem login, sem carregar nem salvar
+    const VIEW_ONLY = document.documentElement.hasAttribute('data-view-only');
+    let sb = null;
+    let cloudSession = null;
+    let cloudLoaded = null;       // última carga mostrada { id, criado_em, data_ref, arquivos }
+    let showingLocal = false;
+
+    try { sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY, VIEW_ONLY ? { auth: { persistSession: false, autoRefreshToken: false } } : undefined); } catch (e) { sb = null; }
+
+    function cloudStatus(html, color) {
+        document.getElementById('cloudStatus').innerHTML = html;
+        document.getElementById('cloudDot').className = 'inline-block w-2.5 h-2.5 rounded-full ' + ({ ok: 'bg-emerald-500', warn: 'bg-amber-500', err: 'bg-rose-500' }[color] || 'bg-slate-300');
+    }
+    const fmtDateTime = (iso) => new Date(iso).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+    const brFull = (iso) => iso ? `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}` : '-';
+
+    function cloudShowSaved() {
+        showingLocal = false;
+        document.getElementById('btnBackToCloud').classList.add('hidden');
+        if (cloudLoaded) cloudStatus(`Dados salvos do relatório de <strong>${brFull(cloudLoaded.data_ref)}</strong> · atualizado em ${fmtDateTime(cloudLoaded.criado_em)}`, 'ok');
+        updateAuthUi();
+    }
+    function cloudShowLocal() {
+        showingLocal = true;
+        document.getElementById('btnBackToCloud').classList.toggle('hidden', !cloudLoaded);
+        cloudStatus(`Você está vendo os arquivos que carregou agora <strong>(não salvos)</strong>.`, 'warn');
+        updateAuthUi();
+    }
+
+    function updateAuthUi() {
+        const logged = !!cloudSession;
+        document.getElementById('btnLogout').classList.toggle('hidden', !logged);
+        document.getElementById('userLabel').classList.toggle('hidden', !logged);
+        document.getElementById('userLabel').textContent = logged ? cloudSession.user.email : '';
+        const save = document.getElementById('btnSaveCloud');
+        save.classList.toggle('hidden', !logged);
+        save.disabled = !(showingLocal && lastLoadedFiles.length);
+        save.title = save.disabled ? 'Carregue os arquivos NPS e RATING primeiro' : 'Salva estes arquivos: todo mundo que abrir o link passa a ver esta base';
+    }
+
+    // Lê do banco a última carga salva e monta o painel com ela
+    async function loadFromCloud() {
+        if (!sb) { cloudStatus('Não foi possível conectar aos dados salvos. Carregue os arquivos manualmente.', 'err'); return; }
+        try {
+            cloudStatus('Buscando os dados salvos...');
+            const { data, error } = await sb.from('cargas').select('id, criado_em, data_ref, arquivos, extras').order('id', { ascending: false }).limit(1);
+            if (error) throw error;
+            if (!data || !data.length) { cloudStatus(VIEW_ONLY ? 'Ainda não há dados salvos. O painel aparece aqui assim que for atualizado.' : 'Ainda não há dados salvos. Carregue os arquivos <strong>NPS</strong> e <strong>RATING</strong> e clique em <strong>Salvar para todos</strong>.', 'warn'); return; }
+            const carga = data[0];
+
+            // meses de referência e histórico D-1 salvos junto (o que estiver neste navegador continua valendo por cima)
+            const ex = carga.extras || {};
+            let localRef = {};
+            try { localRef = JSON.parse(localStorage.getItem(REF_STORAGE_KEY) || '{}') || {}; } catch (e) { localRef = {}; }
+            refMonths = { ...REF_DEFAULT, ...(ex.refMonths || {}), ...localRef };
+            history = { ...(ex.history || {}), ...loadHistory() };
+
+            const files = [];
+            for (const a of carga.arquivos) {
+                const { data: blob, error: dlErr } = await sb.storage.from(BUCKET).download(a.path);
+                if (dlErr || !blob) throw new Error(`não consegui baixar ${a.nome}${dlErr ? ' (' + dlErr.message + ')' : ''}`);
+                files.push(new File([blob], a.nome));
+            }
+            if (carga.data_ref) {
+                document.getElementById('reportDate').value = carga.data_ref;
+                document.getElementById('d1Date').value = defaultD1(carga.data_ref);
+            }
+            await processFiles(files, 'Carregando os dados salvos...');
+            if (carga.data_ref) {   // um relatório do dia pode ter trocado a data: volta para a data salva
+                document.getElementById('reportDate').value = carga.data_ref;
+                document.getElementById('d1Date').value = defaultD1(carga.data_ref);
+                refreshCdd();
+            }
+            cloudLoaded = carga;
+            lastLoadedFiles = [];
+            cloudShowSaved();
+        } catch (err) {
+            document.getElementById('loadingOverlay').style.display = 'none';
+            cloudStatus(`Erro ao buscar os dados salvos: ${esc(err.message || err)}`, 'err');
+        }
+    }
+
+    const safeName = (n) => n.normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^A-Za-z0-9._-]+/g, '_');
+
+    async function saveToCloud() {
+        if (!cloudSession) { showGate(); return; }
+        if (!lastLoadedFiles.length) { toast('Carregue os arquivos NPS e RATING primeiro.', true); return; }
+        const btn = document.getElementById('btnSaveCloud');
+        btn.disabled = true; btn.textContent = 'Salvando...';
+        try {
+            const dataRef = document.getElementById('reportDate').value || isoLocal(new Date());
+            // guarda o resultado do dia: amanhã ele vira o D-1 (para todos)
+            if (npsResponses.length || atualAgg) {
+                const rep = computeCdd();
+                saveHistory(rep.reportIso, rep.curByCity, rep.totals.C);
+            }
+            const refExtra = {};
+            for (const k in refMonths) if (refMonths[k] !== REF_DEFAULT[k]) refExtra[k] = refMonths[k];
+
+            const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+            const arquivos = [];
+            for (let i = 0; i < lastLoadedFiles.length; i++) {
+                const f = lastLoadedFiles[i];
+                const path = `${dataRef}/${stamp}_${i + 1}_${safeName(f.name)}`;
+                const { error } = await sb.storage.from(BUCKET).upload(path, await f.arrayBuffer(), { contentType: f.type || 'application/octet-stream', upsert: false });
+                if (error) throw new Error(`${f.name}: ${error.message}`);
+                arquivos.push({ nome: f.name, path });
+            }
+            const { data, error } = await sb.from('cargas').insert({ data_ref: dataRef, arquivos, extras: { refMonths: refExtra, history } }).select('id, criado_em, data_ref, arquivos').single();
+            if (error) throw error;
+            cloudLoaded = data;
+            lastLoadedFiles = [];
+            cloudShowSaved();
+            toast('Dados salvos. Quem abrir o link já vê esta base.');
+        } catch (err) {
+            const msg = String(err.message || err);
+            toast(/row-level security|violates|Unauthorized|403/i.test(msg) ? 'Este login não tem permissão para salvar. Só os e-mails administradores podem salvar.' : `Não foi possível salvar: ${msg}`, true);
+            updateAuthUi();
+        } finally {
+            btn.textContent = '☁️ Salvar para todos';
+        }
+    }
+
+    // Tela de login: o painel só aparece depois de entrar
+    function showGate() {
+        document.getElementById('app').classList.add('hidden');
+        document.getElementById('loginError').classList.add('hidden');
+        document.getElementById('modalLogin').style.display = 'flex';
+        document.getElementById('loginEmail').focus();
+    }
+    let cloudStarted = false;
+    function onSession(session) {
+        cloudSession = session;
+        if (!session) { showGate(); return; }
+        closeModal('modalLogin');
+        document.getElementById('app').classList.remove('hidden');
+        updateAuthUi();
+        if (!cloudStarted) { cloudStarted = true; loadFromCloud(); }
+    }
+    document.getElementById('loginForm').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        if (!sb) return;
+        const btn = document.getElementById('loginSubmit');
+        const errEl = document.getElementById('loginError');
+        btn.disabled = true; btn.textContent = 'Entrando...';
+        const { error } = await sb.auth.signInWithPassword({
+            email: document.getElementById('loginEmail').value.trim(),
+            password: document.getElementById('loginPassword').value
+        });
+        btn.disabled = false; btn.textContent = 'Entrar';
+        if (error) { errEl.textContent = 'E-mail ou senha incorretos.'; errEl.classList.remove('hidden'); return; }
+        document.getElementById('loginPassword').value = '';
+    });
+    // Sair: limpa a tela recarregando a página (volta para o login)
+    document.getElementById('btnLogout').addEventListener('click', async () => { if (sb) await sb.auth.signOut(); location.reload(); });
+    document.getElementById('btnSaveCloud').addEventListener('click', saveToCloud);
+    document.getElementById('btnBackToCloud').addEventListener('click', loadFromCloud);
+
+    if (VIEW_ONLY) {
+        document.getElementById('subtitle').innerHTML = 'Painel com os últimos dados salvos de <strong>NPS</strong> e <strong>RATING</strong>. Você pode filtrar as cidades e exportar o <strong>NPS CDD</strong> em Excel.';
+        document.getElementById('app').classList.remove('hidden');
+        loadFromCloud();
+    } else if (sb) {
+        sb.auth.onAuthStateChange((_event, session) => setTimeout(() => onSession(session), 0));
+    } else {
+        document.getElementById('app').classList.remove('hidden');
+        cloudStatus('Não foi possível conectar aos dados salvos. Carregue os arquivos manualmente.', 'err');
+    }
+  </script>
+</body>
+</html>
