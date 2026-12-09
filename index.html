@@ -53,6 +53,10 @@
     .cdd-table td.n { background: #FFFF00; font-weight: 700; border: 1px solid #94a3b8; }
     .cdd-table td.d { background: #FF0000; font-weight: 700; border: 1px solid #94a3b8; }
     .cdd-table td.cr { background: #F2F2F2; font-weight: 700; border: 1px solid #94a3b8; }
+    th.sortable { cursor: pointer; user-select: none; }
+    th.sortable:hover { filter: brightness(0.95); }
+    th.sortable .sort-ind { font-size: 10px; margin-left: 3px; opacity: .35; }
+    th.sortable.sorted .sort-ind { opacity: 1; }
     /* Link dos gestores: só visualização */
     html[data-view-only] .admin-only { display: none !important; }
     .cdd-table tr.total td { background: #1F4E79; color: #fff; font-weight: 700; border: 1px solid #94a3b8; }
@@ -306,7 +310,7 @@
           <div class="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 border-b border-slate-100 pb-4">
             <div>
               <h2 class="text-lg font-bold text-slate-900">Visão Detalhada por Município</h2>
-              <p class="text-xs text-slate-500">Motivos de logística do NPS e PDVs com equipes do Rating.</p>
+              <p class="text-xs text-slate-500">Motivos de logística do NPS e PDVs com equipes do Rating. Clique no título de uma coluna para ordenar.</p>
             </div>
             <div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 w-full md:w-auto">
               <div class="inline-flex p-1 bg-slate-100 rounded-xl border border-slate-200 text-xs font-medium">
@@ -337,20 +341,20 @@
             <table class="w-full text-left border-collapse" id="npsTable">
               <thead>
                 <tr class="border-b-2 border-slate-300 bg-slate-50 text-slate-700 text-xs font-bold uppercase">
-                  <th class="py-3 px-4">UF</th>
-                  <th class="py-3 px-4">Cidade</th>
-                  <th class="py-3 px-4 text-center border-l border-slate-200 bg-emerald-50/70 text-emerald-900">Qtd NPS</th>
-                  <th class="py-3 px-4 text-center bg-slate-100 text-slate-600">
+                  <th data-sort="uf" class="sortable py-3 px-4">UF</th>
+                  <th data-sort="cidade" class="sortable py-3 px-4">Cidade</th>
+                  <th data-sort="totalNps" class="sortable py-3 px-4 text-center border-l border-slate-200 bg-emerald-50/70 text-emerald-900">Qtd NPS</th>
+                  <th data-sort="peso" class="sortable py-3 px-4 text-center bg-slate-100 text-slate-600">
                     <div class="flex items-center justify-center gap-1">Peso Amostra <span class="tooltip-icon" data-tooltip="Proporção no Total de Respostas (%)">?</span></div>
                   </th>
-                  <th class="py-3 px-4 text-center bg-emerald-50/70 text-emerald-700">P</th>
-                  <th class="py-3 px-4 text-center bg-emerald-50/70 text-amber-600">N</th>
-                  <th class="py-3 px-4 text-center bg-emerald-50/70 text-rose-700">D</th>
-                  <th class="py-3 px-4 text-right bg-emerald-50/70 font-bold text-emerald-900">NPS Cidade</th>
-                  <th class="py-3 px-4 text-center border-l border-slate-200 bg-rose-50/70 text-rose-900">Motivos Logística (NPS)</th>
-                  <th class="py-3 px-4 text-center border-l border-slate-200 bg-blue-50/70 text-blue-900">Qtd Rating</th>
-                  <th class="py-3 px-4 text-center bg-blue-50/70 text-blue-700 font-bold">Rating Médio</th>
-                  <th class="py-3 px-4 text-center bg-blue-50/70 text-blue-900">PDVs Detratores (Rating)</th>
+                  <th data-sort="promotores" class="sortable py-3 px-4 text-center bg-emerald-50/70 text-emerald-700">P</th>
+                  <th data-sort="neutros" class="sortable py-3 px-4 text-center bg-emerald-50/70 text-amber-600">N</th>
+                  <th data-sort="detratores" class="sortable py-3 px-4 text-center bg-emerald-50/70 text-rose-700">D</th>
+                  <th data-sort="nps" class="sortable py-3 px-4 text-right bg-emerald-50/70 font-bold text-emerald-900">NPS Cidade</th>
+                  <th data-sort="logisticsDetractorsNps" class="sortable py-3 px-4 text-center border-l border-slate-200 bg-rose-50/70 text-rose-900">Motivos Logística (NPS)</th>
+                  <th data-sort="totalRating" class="sortable py-3 px-4 text-center border-l border-slate-200 bg-blue-50/70 text-blue-900">Qtd Rating</th>
+                  <th data-sort="ratingMedio" class="sortable py-3 px-4 text-center bg-blue-50/70 text-blue-700 font-bold">Rating Médio</th>
+                  <th data-sort="ratingDetratores" class="sortable py-3 px-4 text-center bg-blue-50/70 text-blue-900">PDVs Detratores (Rating)</th>
                 </tr>
               </thead>
               <tbody id="tableBody" class="divide-y divide-slate-100 text-sm"></tbody>
@@ -388,6 +392,7 @@
     let d1Agg = null;            // contagem por cidade vinda do relatório / NPS CDD de ontem
     let currentCategoryFilter = 'all';
     let selectedCities = new Set();   // vazio = todas as cidades
+    let tableSort = { key: null, dir: 1 };   // ordenação da tabela por município (clique no título da coluna)
     let refMonths = loadRefMonths();
     let history = loadHistory();
     let lastLoadedFiles = [];     // arquivos carregados do computador (o que vai ser salvo)
@@ -684,8 +689,51 @@
         const matchesCategory = currentCategoryFilter === 'all' ? true : d.logisticsDetractorsNps > 0;
         return matchesSearch && matchesCategory;
       });
-      renderDashboard(filtered);
+      renderDashboard(sortRows(filtered));
     }
+
+    // ---------- Ordenação da tabela por município ----------
+    const TEXT_COLS = ['uf', 'cidade'];
+    function sortValue(row, key) {
+        if (key === 'peso') return row.totalNps > 0 ? row.totalNps : null;
+        if (key === 'ratingMedio') return row.totalRating > 0 ? row.ratingSum / row.totalRating : null;
+        if (key === 'nps') return row.nps;
+        if (TEXT_COLS.includes(key)) return String(row[key] ?? '');
+        const v = row[key];
+        if (['totalNps', 'promotores', 'neutros', 'detratores'].includes(key) && !(row.totalNps > 0)) return null;
+        if (key === 'totalRating' && !(row.totalRating > 0)) return null;
+        return typeof v === 'number' ? v : null;
+    }
+    function sortRows(rows) {
+        if (!tableSort.key) return rows;
+        const k = tableSort.key, dir = tableSort.dir;
+        return [...rows].sort((a, b) => {
+            const va = sortValue(a, k), vb = sortValue(b, k);
+            if (va === null && vb === null) return a.cidade.localeCompare(b.cidade, 'pt-BR');
+            if (va === null) return 1;            // sem dados sempre no fim
+            if (vb === null) return -1;
+            const c = typeof va === 'string' ? va.localeCompare(vb, 'pt-BR') : va - vb;
+            return c * dir || a.cidade.localeCompare(b.cidade, 'pt-BR');
+        });
+    }
+    function updateSortHeaders() {
+        document.querySelectorAll('#npsTable th.sortable').forEach(th => {
+            let ind = th.querySelector('.sort-ind');
+            if (!ind) { ind = document.createElement('span'); ind.className = 'sort-ind'; (th.querySelector('div') || th).appendChild(ind); }
+            const on = th.dataset.sort === tableSort.key;
+            th.classList.toggle('sorted', on);
+            ind.textContent = on ? (tableSort.dir === 1 ? '▲' : '▼') : '⇅';
+            th.title = on ? (tableSort.dir === 1 ? 'Ordenado do menor para o maior (clique para inverter)' : 'Ordenado do maior para o menor (clique para inverter)') : 'Clique para ordenar';
+        });
+    }
+    document.querySelectorAll('#npsTable th.sortable').forEach(th => th.addEventListener('click', () => {
+        const k = th.dataset.sort;
+        if (tableSort.key === k) tableSort.dir = -tableSort.dir;
+        else tableSort = { key: k, dir: TEXT_COLS.includes(k) ? 1 : -1 };   // texto: A→Z; números: maior primeiro
+        updateSortHeaders();
+        applyFilters();
+    }));
+    updateSortHeaders();
 
     function renderDashboard(data) {
       if (data.length === 0 && rawData.length === 0) {
