@@ -9,6 +9,7 @@
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js"></script>
   <style>
     .star-rating { color: #f59e0b; }
     #loadingOverlay, #modalRatingDetractors, #modalNpsLogistics, #modalLogin {
@@ -226,7 +227,12 @@
         <p id="cddGeral" class="text-xs text-slate-600"></p>
         <p id="respDates" class="text-[11px] text-slate-500"></p>
 
-        <div class="overflow-x-auto border border-slate-200 rounded-xl">
+        <div class="flex flex-wrap justify-end items-center gap-2 -mb-2">
+            <span class="text-[11px] text-slate-500 mr-1">Compartilhar no WhatsApp:</span>
+            <button type="button" id="copyCddText" class="no-capture inline-flex items-center gap-1 bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 text-xs font-semibold px-2.5 py-1.5 rounded-lg shadow-sm transition">📋 Copiar texto</button>
+            <button type="button" id="copyCddImg" class="no-capture inline-flex items-center gap-1 bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 text-xs font-semibold px-2.5 py-1.5 rounded-lg shadow-sm transition">🖼️ Copiar imagem</button>
+        </div>
+        <div id="cddTableWrap" class="overflow-x-auto border border-slate-200 rounded-xl">
             <table class="cdd-table w-full" id="cddPreview"></table>
         </div>
     </div>
@@ -234,14 +240,22 @@
     <!-- Container do Dashboard -->
     <div id="dashboardContainer" class="hidden space-y-6">
 
+        <div id="kpiBlocks" class="space-y-6">
         <!-- BLOCO RATING -->
         <div class="bg-blue-50 p-6 rounded-2xl shadow-sm border border-blue-200">
             <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 mb-4">
                 <h2 class="text-lg font-bold text-blue-900 flex items-center gap-2"><span>⭐</span> Indicadores de Rating (Avaliação de Entregas)</h2>
+                <div class="flex flex-col items-start sm:items-end gap-2">
+                <div class="flex flex-wrap items-center gap-2">
+                    <span class="no-capture text-[11px] text-blue-900/70">Indicadores de Rating e NPS no WhatsApp:</span>
+                    <button type="button" id="copyKpiText" class="no-capture inline-flex items-center gap-1 bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 text-xs font-semibold px-2.5 py-1.5 rounded-lg shadow-sm transition">📋 Copiar texto</button>
+                    <button type="button" id="copyKpiImg" class="no-capture inline-flex items-center gap-1 bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 text-xs font-semibold px-2.5 py-1.5 rounded-lg shadow-sm transition">🖼️ Copiar imagem</button>
+                </div>
                 <button onclick="openRatingDetractorsModal('ALL')" class="bg-blue-700 hover:bg-blue-800 text-white text-xs font-bold px-3 py-2 rounded-lg shadow-sm transition inline-flex items-center gap-1.5">
                     <span>🔍 Ver Detratores & Motoristas de Rating</span>
                     <span id="kpiRatingDetractorsBadge" class="bg-white text-blue-900 px-1.5 py-0.5 rounded-full text-[10px]">0</span>
                 </button>
+                </div>
             </div>
             <div class="grid grid-cols-2 md:grid-cols-4 gap-4">
                 <div class="bg-white p-4 rounded-xl shadow-sm border border-blue-100">
@@ -304,6 +318,8 @@
                 </div>
             </div>
         </div>
+
+        </div><!-- /kpiBlocks -->
 
         <!-- Tabela -->
         <div class="bg-white p-6 rounded-2xl shadow-sm border border-slate-200 space-y-4">
@@ -1630,6 +1646,119 @@
         const rd = document.getElementById('reportDate').value || isoLocal(new Date());
         await saveFile(`Relatorio_nps_rating_${rd.slice(8, 10)}.${rd.slice(5, 7)}.xlsx`,
             new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+    });
+
+    // ================== COPIAR PARA O WHATSAPP ==================
+    const zoneEmoji = (v) => typeof v !== 'number' ? '⚪' : v >= 0.75 ? '🟢' : v >= 0.5 ? '🔵' : v >= 0 ? '🟡' : '🔴';
+    const signPct = (v) => typeof v === 'number' ? (v > 0 ? '+' : '') + pct(v) : '-';
+    const ptNum = (txt) => String(txt).replace(/(\d)\.(\d)/g, '$1,$2');
+
+    function filterNote() {
+        const parts = [];
+        if (selectedCities.size) parts.push(`cidades: ${[...selectedCities].join(', ')}`);
+        const term = document.getElementById('searchInput').value.trim();
+        if (term) parts.push(`busca "${term}"`);
+        if (currentCategoryFilter !== 'all') parts.push('só cidades com queixa logística');
+        return parts.length ? `_Filtro: ${parts.join(' · ')}_` : '';
+    }
+
+    function cddText() {
+        const rep = computeCdd(), t = rep.totals;
+        const growth = (typeof t.M === 'number' && typeof t.L === 'number') ? t.M - t.L : null;
+        const L = [
+            `📊 *NPS POR CIDADES — ${brDate(rep.reportIso)}*`, '',
+            `*NPS Atual: ${pct(t.M)}* (${t.C} respostas)`,
+            `NPS D-1: ${t.L === null ? 'sem dados' : pct(t.L)} (${t.D} respostas)`,
+            `Crescimento: ${signPct(growth)}`,
+            `NPS ${rep.labelA}: ${pct(t.J)} · NPS ${rep.labelB}: ${pct(t.K)}`, '',
+            '*Por cidade* (NPS Atual · respostas · D-1 · crescimento)'
+        ];
+        const semResp = [];
+        rep.rows.forEach(r => {
+            if (r.M === null) { semResp.push(r.cidade); return; }
+            const g = typeof r.L === 'number' ? r.M - r.L : null;
+            L.push(`${zoneEmoji(r.M)} ${r.cidade}: *${pct(r.M)}* (${r.C}) · D-1 ${r.L === null ? '-' : pct(r.L)} · ${signPct(g)}`);
+        });
+        if (semResp.length) L.push('', `⚪ Sem respostas no mês: ${semResp.join(', ')}`);
+        const exTot = rep.excl.cur[0] + rep.excl.cur[1] + rep.excl.cur[2];
+        if (exTot) L.push('', `_O total inclui ${exTot} resposta(s) de cidades fora da lista (${rep.excl.cities.join(', ')})._`);
+        L.push('', '🟢 75%+ · 🔵 50 a 74% · 🟡 0 a 49% · 🔴 negativo');
+        return L.join('\n');
+    }
+
+    function kpiText() {
+        const v = (id) => ptNum(document.getElementById(id).innerText.trim());
+        const rd = document.getElementById('reportDate').value;
+        const L = [`📈 *INDICADORES NPS E RATING${rd ? ' — ' + brDate(rd) : ''}*`];
+        const note = filterNote(); if (note) L.push(note);
+        L.push('',
+            '⭐ *Rating (Avaliação de Entregas)*',
+            `• Rating geral: *${v('kpiRating')}* ★`,
+            `• Total de avaliações: ${v('kpiTotalRating')}`,
+            `• Positivas (4-5★): ${v('kpiRatingPromotores')}`,
+            `• Detratores (1-3★): ${v('kpiRatingDetratores')}`,
+            '',
+            '🎯 *NPS (Pesquisa de Satisfação)*',
+            `• NPS geral: *${v('kpiNps')}*`,
+            `• Respostas: ${v('kpiTotalNps')}`,
+            `• Promotores: ${v('kpiPromotores')}`,
+            `• Neutros: ${v('kpiNeutros')}`,
+            `• Detratores: ${v('kpiDetratores')}`,
+            `• 🚚 Detratores de logística: ${v('kpiNpsLogisticsBadge')}`);
+        return L.join('\n');
+    }
+
+    async function copyText(text) {
+        try {
+            await navigator.clipboard.writeText(text);
+        } catch (e) {          // navegadores sem a API: método antigo
+            const ta = document.createElement('textarea');
+            ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+            document.body.appendChild(ta); ta.select();
+            const ok = document.execCommand('copy'); ta.remove();
+            if (!ok) { toast('Não consegui copiar. Tente pelo computador.', true); return; }
+        }
+        toast('Texto copiado! É só colar no WhatsApp.');
+    }
+
+    // Gera a imagem de um bloco da página (com título) e copia; se o navegador não deixar, baixa o arquivo
+    async function copyImage(el, title, fileName) {
+        if (typeof html2canvas !== 'function') { toast('Não consegui gerar a imagem agora. Use "Copiar texto".', true); return; }
+        const makeBlob = async () => {
+            const canvas = await html2canvas(el, {
+                scale: 2, backgroundColor: '#ffffff', logging: false,
+                ignoreElements: (n) => n.classList && n.classList.contains('no-capture'),
+                onclone: (doc) => {
+                    const c = doc.getElementById(el.id);
+                    c.style.overflow = 'visible'; c.style.padding = '12px'; c.style.background = '#ffffff';
+                    const h = doc.createElement('div');
+                    h.textContent = title;
+                    h.style.cssText = 'font:700 18px Calibri,Arial,sans-serif;color:#1F4E79;margin:0 0 10px 2px;';
+                    c.insertBefore(h, c.firstChild);
+                }
+            });
+            return await new Promise(res => canvas.toBlob(res, 'image/png'));
+        };
+        toast('Gerando a imagem...');
+        try {
+            if (!navigator.clipboard || typeof ClipboardItem === 'undefined') throw new Error('sem clipboard');
+            await navigator.clipboard.write([new ClipboardItem({ 'image/png': makeBlob() })]);
+            toast('Imagem copiada! É só colar no WhatsApp (Ctrl+V).');
+        } catch (e) {
+            const blob = await makeBlob();
+            await saveFile(fileName, blob);
+            toast('Este navegador não copia imagem: baixei o arquivo para você enviar no WhatsApp.');
+        }
+    }
+
+    const ddmm = () => { const rd = document.getElementById('reportDate').value || isoLocal(new Date()); return `${rd.slice(8, 10)}.${rd.slice(5, 7)}`; };
+    document.getElementById('copyCddText').addEventListener('click', () => copyText(cddText()));
+    document.getElementById('copyKpiText').addEventListener('click', () => copyText(kpiText()));
+    document.getElementById('copyCddImg').addEventListener('click', () =>
+        copyImage(document.getElementById('cddTableWrap'), `NPS POR CIDADES — ${ddmm().replace('.', '/')}`, `NPS CDD_${ddmm()}.png`));
+    document.getElementById('copyKpiImg').addEventListener('click', () => {
+        const note = filterNote().replace(/_/g, '');
+        copyImage(document.getElementById('kpiBlocks'), `INDICADORES NPS E RATING — ${ddmm().replace('.', '/')}${note ? ' · ' + note : ''}`, `Indicadores_${ddmm()}.png`);
     });
 
     // ================== DADOS SALVOS (SUPABASE) ==================
