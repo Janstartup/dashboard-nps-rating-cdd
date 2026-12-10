@@ -1004,6 +1004,10 @@
       const files = [...(e.target.files || [])];
       e.target.value = '';
       if (files.length === 0) return;
+      // arquivos novos = relatório de hoje (dá para trocar no calendário depois, se precisar)
+      const hoje = isoLocal(new Date());
+      document.getElementById('reportDate').value = hoje;
+      document.getElementById('d1Date').value = defaultD1(hoje);
       await processFiles(files);
       lastLoadedFiles = files;
       cloudShowLocal();
